@@ -976,6 +976,19 @@ class TestPoolSafety:
             assert borrowed is not first
         assert first.open is False
 
+    @pytest.mark.parametrize("pooled_recycle", [3600, 0], ids=["longer-stamp", "unstamped"])
+    def test_checkout_honours_borrowers_shorter_recycle(self, pooled_recycle):
+        pooling = DatabaseClient(credentials=self.credentials, pool_recycle=pooled_recycle)
+        short = DatabaseClient(credentials=self.credentials, pool_recycle=10)
+        assert pooling._pool_key == short._pool_key
+        with pooling.get_connection() as first:
+            pass
+        # Borrow straight away at the limit: an earlier return by short would re-stamp the entry.
+        self.clock = 10
+        with short.get_connection() as borrowed:
+            assert borrowed is not first
+        assert first.open is False
+
     def test_connection_expiring_during_borrow_is_not_returned(self):
         client = DatabaseClient(credentials=self.credentials, pool_recycle=10)
         with client.get_connection() as first:

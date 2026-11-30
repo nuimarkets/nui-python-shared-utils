@@ -417,7 +417,8 @@ nonpositive value disables age-based recycling. Every pooled return also closes 
 connections past their recorded expiry in every pool, not only the returning client's,
 and removes pools it leaves empty. After a credential rotation, the previous
 credentials' idle connections therefore close at their expiry once any client in the
-process returns a connection, without a client for the old credentials being used again.
+process returns a pooled connection, without a client for the old credentials being used
+again. Clients with `use_pool=False` and `database=` overrides do not trigger this sweep.
 A borrow discards an idle connection at its recorded expiry or at the borrowing client's
 `pool_recycle`, whichever comes first. Expiry is checked only on borrow and return, so a
 connection can stay open past it while borrowed or idle until the next pooled return.
