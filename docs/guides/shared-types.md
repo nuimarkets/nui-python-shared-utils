@@ -136,7 +136,9 @@ rows = client.query("SELECT id, name FROM users WHERE id = %s", (42,))
 ```python
 {
     "connection": pymysql.Connection,
-    "created_at": float               # time.monotonic() when the connection is created
+    "created_at": float,              # time.monotonic() when the connection is created
+    "expires_at": Optional[float]     # monotonic time at which the idle connection closes, from the
+                                      # returning client's pool_recycle; None when recycling is disabled
 }
 ```
 
