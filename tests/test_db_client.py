@@ -414,44 +414,44 @@ class TestBulkInsert:
 class TestConnectionRecycling:
     """Tests for connection recycling functionality."""
 
-    @pytest.mark.parametrize("expired_age", [3600, 3700], ids=["at-recycle-limit", "past-recycle-limit"])
+    @pytest.mark.parametrize("expired_age", [0, 100], ids=["at-expiry", "past-expiry"])
     @patch("nui_shared_utils.db_client.time.monotonic", return_value=10000)
     @patch("nui_shared_utils.db_client._connection_pool", {})
     @patch("nui_shared_utils.db_client.safe_close_connection")
-    def test_clean_expired_connections_enabled(self, mock_safe_close, mock_time, expired_age):
-        """Recycle connections at or beyond the limit, retaining younger entries."""
-        from nui_shared_utils.db_client import _connection_pool
+    def test_sweep_closes_entries_at_their_own_expiry(self, mock_safe_close, mock_time, expired_age):
+        """Close entries at or past their stamp in every bucket, keeping younger and unstamped ones."""
+        from nui_shared_utils.db_client import _connection_pool, _sweep_expired_connections
 
-        client = DatabaseClient(credentials={"host": "db.example.com", "port": 3306}, pool_recycle=3600)
-        pool_key = "test_pool"
-        old_conn = Mock()
-        fresh_conn = Mock()
-        fresh_entry = {"connection": fresh_conn, "created_at": mock_time.return_value - 1800}
-        _connection_pool[pool_key] = [
-            {"connection": old_conn, "created_at": mock_time.return_value - expired_age},
+        now = mock_time.return_value
+        old_conn, fresh_conn, unstamped_conn = Mock(), Mock(), Mock()
+        fresh_entry = {"connection": fresh_conn, "created_at": now - 1800, "expires_at": now + 1800}
+        unstamped_entry = {"connection": unstamped_conn, "created_at": now - 7200, "expires_at": None}
+        _connection_pool["mixed"] = [
+            {"connection": old_conn, "created_at": now - 3600, "expires_at": now - expired_age},
             fresh_entry,
         ]
+        _connection_pool["unstamped"] = [unstamped_entry]
 
-        client._clean_expired_connections(pool_key)
+        _sweep_expired_connections()
 
         mock_safe_close.assert_called_once_with(old_conn)
-        assert _connection_pool[pool_key] == [fresh_entry]
+        assert _connection_pool == {"mixed": [fresh_entry], "unstamped": [unstamped_entry]}
 
+    @patch("nui_shared_utils.db_client.time.monotonic", return_value=10000)
     @patch("nui_shared_utils.db_client._connection_pool", {})
-    def test_clean_expired_connections_disabled(self):
-        """A zero recycle interval leaves old connections in the pool."""
-        from nui_shared_utils.db_client import _connection_pool
+    @patch("nui_shared_utils.db_client.safe_close_connection")
+    def test_sweep_removes_buckets_it_empties(self, mock_safe_close, mock_time):
+        """A bucket left with no idle entries is removed, as is one already empty."""
+        from nui_shared_utils.db_client import _connection_pool, _sweep_expired_connections
 
-        client = DatabaseClient(credentials={"host": "db.example.com", "port": 3306}, pool_recycle=0)
-        pool_key = "test_pool"
-        old_conn = Mock()
-        old_entry = {"connection": old_conn, "created_at": time.monotonic() - 7200}
-        _connection_pool[pool_key] = [old_entry]
+        stale = Mock()
+        _connection_pool["stale"] = [{"connection": stale, "created_at": 0, "expires_at": 3600}]
+        _connection_pool["empty"] = []
 
-        client._clean_expired_connections(pool_key)
+        _sweep_expired_connections()
 
-        old_conn.close.assert_not_called()
-        assert _connection_pool[pool_key] == [old_entry]
+        mock_safe_close.assert_called_once_with(stale)
+        assert _connection_pool == {}
 
     @patch("nui_shared_utils.db_client._connection_pool", {})
     def test_pool_stats_with_timestamps(self):
@@ -911,6 +911,70 @@ class TestPoolSafety:
             else:
                 assert borrowed is not first
                 assert first.open is False
+
+    def _rotate(self, old_recycle, new_recycle):
+        """Pool two idle connections under the old password, then return one under a new one."""
+        import nui_shared_utils.db_client as module
+
+        old_client = DatabaseClient(credentials=self.credentials, pool_recycle=old_recycle)
+        with old_client.get_connection() as first, old_client.get_connection() as second:
+            pass
+        assert len(module._connection_pool[old_client._pool_key]) == 2
+
+        rotated = dict(self.credentials, password="rotated-synthetic-password")
+        new_client = DatabaseClient(credentials=rotated, pool_recycle=new_recycle)
+        return module._connection_pool, old_client, new_client, (first, second)
+
+    def test_rotation_retires_old_generation_after_recycle(self):
+        pool, old_client, new_client, old_connections = self._rotate(old_recycle=3600, new_recycle=3600)
+
+        self.clock = 3599
+        with new_client.get_connection():
+            pass
+        assert all(connection.open for connection in old_connections)
+        assert len(pool[old_client._pool_key]) == 2
+
+        self.clock = 3600
+        with new_client.get_connection():
+            pass
+        assert not any(connection.open for connection in old_connections)
+        assert old_client._pool_key not in pool
+        assert len(pool[new_client._pool_key]) == 1
+
+    @pytest.mark.parametrize("new_recycle", [10, 3600, 0], ids=["shorter", "longer", "disabled"])
+    def test_old_generation_expires_on_the_recycle_it_was_pooled_under(self, new_recycle):
+        pool, old_client, new_client, old_connections = self._rotate(old_recycle=60, new_recycle=new_recycle)
+
+        self.clock = 59
+        with new_client.get_connection():
+            pass
+        assert all(connection.open for connection in old_connections)
+
+        self.clock = 60
+        with new_client.get_connection():
+            pass
+        assert not any(connection.open for connection in old_connections)
+        assert old_client._pool_key not in pool
+
+    def test_old_generation_pooled_without_recycle_is_left_open(self):
+        pool, old_client, new_client, old_connections = self._rotate(old_recycle=0, new_recycle=10)
+
+        self.clock = 1_000_000
+        with new_client.get_connection():
+            pass
+        assert all(connection.open for connection in old_connections)
+        assert len(pool[old_client._pool_key]) == 2
+
+    def test_checkout_honours_entry_expiry_from_a_shorter_recycle(self):
+        short = DatabaseClient(credentials=self.credentials, pool_recycle=10)
+        long = DatabaseClient(credentials=self.credentials, pool_recycle=3600)
+        assert short._pool_key == long._pool_key
+        with short.get_connection() as first:
+            pass
+        self.clock = 10
+        with long.get_connection() as borrowed:
+            assert borrowed is not first
+        assert first.open is False
 
     def test_connection_expiring_during_borrow_is_not_returned(self):
         client = DatabaseClient(credentials=self.credentials, pool_recycle=10)
