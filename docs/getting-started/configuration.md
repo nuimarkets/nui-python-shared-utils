@@ -413,12 +413,13 @@ and preserves any exception from the borrower. Commit writes explicitly inside
 `pool_recycle` is the age from creation at which a pooled connection is discarded. A
 connection returning to the pool records its expiry from the returning client's
 `pool_recycle`; a connection at or beyond that age closes instead of returning, and a
-nonpositive value disables age-based recycling. Every pooled return also closes idle
-connections past their recorded expiry in every pool, not only the returning client's,
-and removes pools it leaves empty. After a credential rotation, the previous
-credentials' idle connections therefore close at their expiry once any client in the
-process returns a pooled connection, without a client for the old credentials being used
-again. Clients with `use_pool=False` and `database=` overrides do not trigger this sweep.
+nonpositive value disables age-based recycling. Every pooled return whose connection
+passes its rollback and health check also closes idle connections past their recorded
+expiry in every pool, not only the returning client's, and removes pools it leaves empty.
+A return judges each idle connection by its recorded expiry, not by the returning
+client's own `pool_recycle`. After a credential rotation, the previous credentials' idle
+connections therefore close at their expiry once any client in the process returns a
+pooled connection, without a client for the old credentials being used again. Clients with `use_pool=False` and `database=` overrides do not trigger this sweep.
 A borrow discards an idle connection at its recorded expiry or at the borrowing client's
 `pool_recycle`, whichever comes first. Expiry is checked only on borrow and return, so a
 connection can stay open past it while borrowed or idle until the next pooled return.
