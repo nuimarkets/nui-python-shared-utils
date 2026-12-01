@@ -8,6 +8,8 @@ that contained them.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-02
+
 ### Fixed
 
 - Pooled MySQL returns that pass their rollback and health check close idle connections
@@ -412,7 +414,8 @@ This patch release includes a breaking credential-resolution change.
 - Basic project structure
 - Python package configuration
 
-[Unreleased]: https://github.com/nuimarkets/nui-python-shared-utils/compare/3.0.0...HEAD
+[Unreleased]: https://github.com/nuimarkets/nui-python-shared-utils/compare/3.0.1...HEAD
+[3.0.1]: https://github.com/nuimarkets/nui-python-shared-utils/compare/3.0.0...3.0.1
 [3.0.0]: https://github.com/nuimarkets/nui-python-shared-utils/compare/2.7.0...3.0.0
 [2.7.0]: https://github.com/nuimarkets/nui-python-shared-utils/compare/2.6.0...2.7.0
 [2.6.0]: https://github.com/nuimarkets/nui-python-shared-utils/compare/2.5.1...2.6.0
