@@ -10,10 +10,11 @@ that contained them.
 
 ### Fixed
 
-- Pooled MySQL returns close idle connections past their expiry in every pool, so after
-  a credential rotation the previous credentials' idle connections close at the first
-  pooled return past their `pool_recycle` age and their pool is removed, instead of staying
-  open until MySQL's `wait_timeout`. Each idle connection expires on the `pool_recycle` of the client that
+- Pooled MySQL returns that pass their rollback and health check close idle connections
+  past their expiry in every pool, so after a credential rotation the previous credentials'
+  idle connections close at the first such return past their `pool_recycle` age and their
+  pool is removed, instead of staying open until MySQL's `wait_timeout`. Connections
+  pooled with recycling disabled have no expiry and still stay until `wait_timeout`. Each idle connection expires on the `pool_recycle` of the client that
   returned it, or earlier at a borrowing client's own `pool_recycle`.
 
 ## [3.0.0] - 2026-11-27
