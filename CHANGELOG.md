@@ -18,7 +18,9 @@ that contained them.
   pool is removed, instead of staying open until MySQL's `wait_timeout`. Connections
   pooled with recycling disabled have no expiry and still stay until `wait_timeout`. Each
   idle connection expires on the `pool_recycle` of the client that returned it, or earlier
-  at a borrowing client's own `pool_recycle`.
+  at a borrowing client's own `pool_recycle`. Pool entries carry that deadline as
+  `expires_at` (`None` when recycling is disabled), and `get_pool_stats()` no longer lists
+  pools the cleanup removed, so `total_pools` drops with them.
 
 ## [3.0.0] - 2026-11-27
 
