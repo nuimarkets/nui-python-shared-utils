@@ -75,6 +75,34 @@ def get_pool_stats() -> Dict[str, Any]:
     return stats
 
 
+def _sweep_expired_connections() -> None:
+    """
+    Close idle pooled connections past their own expiry, in every bucket.
+
+    Each entry carries the expiry its returning client stamped from that client's
+    ``pool_recycle``, so a bucket no client uses any more (an old credential
+    generation after rotation) is still emptied on schedule. Empty buckets are
+    removed. Entries with no expiry stay until checkout or the server's timeout.
+    """
+    now = time.monotonic()
+    for pool_key in list(_connection_pool):
+        kept = []
+        expired_count = 0
+        for entry in _connection_pool[pool_key]:
+            expires_at = entry.get("expires_at")
+            if expires_at is not None and now >= expires_at:
+                safe_close_connection(entry["connection"])
+                expired_count += 1
+            else:
+                kept.append(entry)
+        if kept:
+            _connection_pool[pool_key] = kept
+        else:
+            del _connection_pool[pool_key]
+        if expired_count:
+            log.debug(f"Cleaned {expired_count} expired connections from pool {pool_key}")
+
+
 def _snapshot_mysql_credentials(credentials: Dict[str, Any]) -> Dict[str, Any]:
     """Copy driver inputs to immutable values without caller-defined conversions."""
     # Literal field names, so a caller's key objects never become the snapshot's keys.
@@ -209,38 +237,12 @@ class DatabaseClient(BaseClient, ServiceHealthMixin):
         raw_creds = get_secret(self._resolve_secret_name(secret_name))
         return _normalise_db_secret(raw_creds, "mysql")
 
-    def _clean_expired_connections(self, pool_key: str) -> None:
-        """
-        Clean expired connections from the pool.
-
-        Args:
-            pool_key: Pool identifier
-        """
-        if not self.pool_recycle or self.pool_recycle <= 0:
-            return
-
-        if pool_key not in _connection_pool:
-            return
-
-        current_time = time.monotonic()
-        pool_entries = _connection_pool[pool_key]
-
-        # Filter out expired connections
-        active_entries = []
-        expired_count = 0
-
-        for entry in pool_entries:
-            age = current_time - entry["created_at"]
-            if age >= self.pool_recycle:
-                safe_close_connection(entry["connection"])
-                expired_count += 1
-            else:
-                active_entries.append(entry)
-
-        _connection_pool[pool_key] = active_entries
-
-        if expired_count > 0:
-            log.debug(f"Cleaned {expired_count} expired connections from pool {pool_key}")
+    def _entry_expired(self, entry: Dict[str, Any], age: float) -> bool:
+        """An idle entry expires at its own stamp or at this client's recycle age, whichever is first."""
+        expires_at = entry.get("expires_at")
+        if expires_at is not None and entry["created_at"] + age >= expires_at:
+            return True
+        return bool(self.pool_recycle and self.pool_recycle > 0 and age >= self.pool_recycle)
 
     @contextmanager
     def get_connection(self, database: Optional[str] = None):
@@ -267,7 +269,7 @@ class DatabaseClient(BaseClient, ServiceHealthMixin):
                     entry = pool_entries.pop()
                     conn = entry["connection"]
                     age = time.monotonic() - entry["created_at"]
-                    if self.pool_recycle and self.pool_recycle > 0 and age >= self.pool_recycle:
+                    if self._entry_expired(entry, age):
                         safe_close_connection(conn)
                         log.debug(f"Recycled expired connection (age: {age:.1f}s) for {pool_key}")
                         continue
@@ -281,7 +283,7 @@ class DatabaseClient(BaseClient, ServiceHealthMixin):
 
                     # A slow health check can cross the recycle boundary.
                     age = time.monotonic() - entry["created_at"]
-                    if self.pool_recycle and self.pool_recycle > 0 and age >= self.pool_recycle:
+                    if self._entry_expired(entry, age):
                         safe_close_connection(conn)
                         log.debug(f"Recycled connection after checkout health check for {pool_key}")
                         continue
@@ -318,12 +320,16 @@ class DatabaseClient(BaseClient, ServiceHealthMixin):
                         # SELECTs also hold a transaction snapshot. End it before reuse.
                         connection.rollback()
                         connection.ping(reconnect=False)
-                        self._clean_expired_connections(pool_key)
-                        age = time.monotonic() - created_at
-                        expired = self.pool_recycle and self.pool_recycle > 0 and age >= self.pool_recycle
-                        pool_entries = _connection_pool.setdefault(pool_key, [])
+                        _sweep_expired_connections()
+                        recycling = self.pool_recycle and self.pool_recycle > 0
+                        expires_at = created_at + self.pool_recycle if recycling else None
+                        expired = expires_at is not None and time.monotonic() >= expires_at
+                        pool_entries = _connection_pool.get(pool_key, [])
                         if not expired and len(pool_entries) < self.pool_size:
-                            pool_entries.append({"connection": connection, "created_at": created_at})
+                            pool_entries.append(
+                                {"connection": connection, "created_at": created_at, "expires_at": expires_at}
+                            )
+                            _connection_pool[pool_key] = pool_entries
                             log.debug(f"Returned connection to pool {pool_key} " f"(pool size: {len(pool_entries)})")
                         else:
                             safe_close_connection(connection)
