@@ -956,6 +956,42 @@ class TestPoolSafety:
         assert not any(connection.open for connection in old_connections)
         assert old_client._pool_key not in pool
 
+    def test_reuse_keeps_the_expiry_measured_from_creation(self):
+        import nui_shared_utils.db_client as module
+
+        old_client = DatabaseClient(credentials=self.credentials, pool_recycle=60)
+        with old_client.get_connection() as first:
+            pass
+        # A later return must not push the stamp past creation + pool_recycle.
+        self.clock = 50
+        with old_client.get_connection() as reused:
+            assert reused is first
+        rotated = dict(self.credentials, password="rotated-synthetic-password")
+        new_client = DatabaseClient(credentials=rotated, pool_recycle=60)
+        self.clock = 60
+        with new_client.get_connection():
+            pass
+        assert first.open is False
+        assert old_client._pool_key not in module._connection_pool
+
+    @pytest.mark.parametrize("unpooled", ["use_pool_false", "database_override"])
+    def test_unpooled_borrows_do_not_sweep(self, unpooled):
+        import nui_shared_utils.db_client as module
+
+        old_client = DatabaseClient(credentials=self.credentials, pool_recycle=60)
+        with old_client.get_connection() as first:
+            pass
+        rotated = dict(self.credentials, password="rotated-synthetic-password")
+        self.clock = 60
+        if unpooled == "use_pool_false":
+            with DatabaseClient(credentials=rotated, use_pool=False).get_connection():
+                pass
+        else:
+            with DatabaseClient(credentials=rotated).get_connection(database="other-db"):
+                pass
+        assert first.open is True
+        assert [entry["connection"] for entry in module._connection_pool[old_client._pool_key]] == [first]
+
     def test_old_generation_pooled_without_recycle_is_left_open(self):
         pool, old_client, new_client, old_connections = self._rotate(old_recycle=0, new_recycle=10)
 
