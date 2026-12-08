@@ -9,9 +9,10 @@ all NUI specifics live here:
   optional passphrase) are loaded from AWS Secrets Manager by default, with
   environment-variable and explicit-argument overrides.
 - **No baked session defaults.** ``role`` and ``timezone`` default to ``None``,
-  which leaves them out of the request, so Snowflake applies the user's
-  ``DEFAULT_ROLE`` and the ``TIMEZONE`` parameter set on the user or account.
-  Pass ``role=`` / ``timezone=`` to pin either per client. (``WEEK_START`` cannot
+  which leaves them out of the request. Snowflake then uses the user's
+  ``DEFAULT_ROLE``. Pass ``timezone=`` whenever results depend on the session
+  timezone: the SQL API ignores the user and account ``TIMEZONE`` settings when
+  it formats results. (``WEEK_START`` cannot
   be set here: the SQL API only accepts an allow-list of session parameters in a
   request and rejects ``WEEK_START`` with HTTP 400. The API is stateless per
   statement, so ``ALTER SESSION`` cannot substitute. Set it on the Snowflake
@@ -332,8 +333,9 @@ def create_snowflake_client(
     This is the adapter's default entry point. Credentials are resolved via
     :func:`get_snowflake_credentials`; a redacting query-logging hook is wired in
     unless ``log_queries=False`` or a custom ``on_query`` is given. ``role`` and
-    ``timezone`` are sent only when given: left as ``None``, Snowflake applies the
-    user's ``DEFAULT_ROLE`` and the user or account ``TIMEZONE`` parameter.
+    ``timezone`` are sent only when given. Left as ``None``, Snowflake uses the
+    user's ``DEFAULT_ROLE``, and no ``TIMEZONE`` is sent: pass ``timezone=``
+    whenever results depend on the session timezone.
 
     Extra keyword arguments (``timeout``, ``statement_timeout``,
     ``poll_interval``, ``retry_policy``, ``host`` ...) pass straight through to

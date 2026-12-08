@@ -340,7 +340,7 @@ class TestCreateClient:
     def test_session_defaults_left_to_snowflake(self, clear_snowflake_env, spy_client, rsa_private_key_pem):
         sc.create_snowflake_client(**self._base_kwargs(rsa_private_key_pem))
         kwargs = spy_client.call_args.kwargs
-        # No baked role or timezone: None defers to the Snowflake user/account.
+        # No baked role or timezone: both are left out of the request.
         assert kwargs["timezone"] is None
         assert kwargs["role"] is None
         # No session parameters are injected by default (WEEK_START is rejected

@@ -63,11 +63,11 @@ with create_snowflake_client(
 ```
 
 The adapter sets no role or timezone of its own. Left out, `role` and `timezone`
-stay out of the request, so Snowflake applies the user's `DEFAULT_ROLE` and the
-`TIMEZONE` parameter set on the user or account (Snowflake's own default is
-`America/Los_Angeles` when neither sets one). Pass `timezone=` when a query's
-dates depend on it, such as `CURRENT_DATE` or a cast of a `TIMESTAMP_LTZ` to a
-date. Set role, warehouse, database and schema explicitly for service accounts that
+stay out of the request, and Snowflake uses the user's `DEFAULT_ROLE`. The SQL API
+ignores the user and account `TIMEZONE` settings when it formats results, so pass
+`timezone=` whenever a query's results depend on the session timezone, such as
+`CURRENT_DATE`, `CURRENT_TIMESTAMP`, or a `TIMESTAMP_LTZ` cast to a date or to
+text. Set role, warehouse, database and schema explicitly for service accounts that
 need narrower production access.
 
 ## Async Usage

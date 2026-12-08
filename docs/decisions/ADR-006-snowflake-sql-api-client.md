@@ -49,13 +49,14 @@ vendor-neutral; all NUI opinion lives in the adapter
   JWTs, key material, or secret names. Callers can pass a custom `on_query` hook (for
   metrics, for example) or disable logging.
 - **No baked session defaults.** `role` and `timezone` default to `None`, which leaves
-  them out of the request, so Snowflake applies the user's `DEFAULT_ROLE` and the
-  `TIMEZONE` parameter set on the user or account (Snowflake's own default is
-  `America/Los_Angeles` when neither sets one). A caller that needs a specific role or
-  timezone passes it at the factory call. Unlike the credential fields, neither has an
-  environment-variable tier: the adapter does not read `SNOWFLAKE_ROLE`. The role and the
-  timezone a service runs under belong to its Snowflake user and account, which the account
-  administrator sets, so the adapter does not restate them.
+  them out of the request. Snowflake then uses the user's `DEFAULT_ROLE`. No `TIMEZONE`
+  is sent, and the SQL API ignores the user and account `TIMEZONE` settings when it
+  formats results, so a caller whose results depend on the session timezone passes
+  `timezone=` at the factory call. Unlike the credential fields, neither has an
+  environment-variable tier: the adapter does not read `SNOWFLAKE_ROLE`. A service's role
+  belongs to its Snowflake user, which the account administrator sets, and the timezone a
+  query depends on belongs beside that query in the caller's code, so the adapter restates
+  neither.
 
 Import is guarded: using a factory without the extra raises a clear `ImportError` rather
 than failing at package import. Introduced in commit `d0af0b6` (PR #25).

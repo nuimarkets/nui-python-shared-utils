@@ -74,8 +74,8 @@ default, and value-key currency inference); that is evidence the rule bites, not
   org uses?) instead of a per-PR judgment call.
 - Convenience is pushed to the consuming edges; the core stays small, which also serves the
   optional-extras bundle-size goal.
-- The Snowflake adapter (ADR-006) carries no exception: it leaves role and timezone to the Snowflake
-  user and account rather than baking `Pacific/Auckland` / `NUI_LAMBDA`. The NZ-time helpers in
+- The Snowflake adapter (ADR-006) carries no exception: it leaves the role to the Snowflake user and
+  the timezone to the caller rather than baking `Pacific/Auckland` / `NUI_LAMBDA`. The NZ-time helpers in
   `timezone.py` and `slack_formatter.py` predate the rule and still render `Pacific/Auckland`; they
   are known debt, not precedent. A new baked geography/org default needs an explicit, ADR-level
   justification, or it is out.

@@ -212,8 +212,9 @@ transaction; `db.execute()` and `db.bulk_insert()` commit their successful write
 
 Pure-Python Snowflake client (no `snowflake-connector-python`), keypair auth via
 Secrets Manager, plus a redacting query-logging hook. The client bakes in no role
-or timezone: pass `role=` and `timezone=` to set them, or leave them out and
-Snowflake applies the user's `DEFAULT_ROLE` and the user or account `TIMEZONE`.
+or timezone. Leave `role=` out and Snowflake uses the user's `DEFAULT_ROLE`. Pass
+`timezone=` whenever results depend on the session timezone: the SQL API ignores the
+user and account `TIMEZONE` settings when it formats results.
 
 ```python
 from nui_shared_utils import create_snowflake_client
@@ -223,7 +224,7 @@ from nui_shared_utils import create_snowflake_client
 client = create_snowflake_client(
     warehouse="COMPUTE_WH",
     database="ANALYTICS",
-    timezone="UTC",          # omit to use the user or account TIMEZONE
+    timezone="UTC",          # set whenever results depend on the session zone
     role="MY_APP_ROLE",      # omit to use the user's DEFAULT_ROLE
 )
 rows = client.query("SELECT id, name FROM orders WHERE status = ?", ["confirmed"])
