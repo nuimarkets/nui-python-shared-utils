@@ -1,7 +1,7 @@
 """Tests for the NUI Snowflake adapter (nui_shared_utils.snowflake_client).
 
 Covers credential resolution (explicit / env / Secrets Manager via moto),
-NUI session defaults, the redacting query-logging hook, sync + async client
+session role/timezone left to Snowflake unless given, the redacting query-logging hook, sync + async client
 construction, and the clear-error path when the optional extra is missing.
 """
 
@@ -337,11 +337,12 @@ class TestCreateClient:
     def _base_kwargs(self, rsa_private_key_pem):
         return {"account": "ab12345", "user": "tim", "private_key": rsa_private_key_pem}
 
-    def test_nui_defaults_applied(self, clear_snowflake_env, spy_client, rsa_private_key_pem):
+    def test_session_defaults_left_to_snowflake(self, clear_snowflake_env, spy_client, rsa_private_key_pem):
         sc.create_snowflake_client(**self._base_kwargs(rsa_private_key_pem))
         kwargs = spy_client.call_args.kwargs
-        assert kwargs["timezone"] == "Pacific/Auckland"
-        assert kwargs["role"] == "NUI_LAMBDA"
+        # No baked role or timezone: None defers to the Snowflake user/account.
+        assert kwargs["timezone"] is None
+        assert kwargs["role"] is None
         # No session parameters are injected by default (WEEK_START is rejected
         # by the SQL API; TIMEZONE rides the dedicated `timezone` arg).
         assert kwargs["parameters"] is None
@@ -398,11 +399,13 @@ class TestCreateClient:
         sc.create_snowflake_client(user_agent="my-lambda/1.0", **self._base_kwargs(rsa_private_key_pem))
         assert spy_client.call_args.kwargs["user_agent"] == "my-lambda/1.0"
 
-    def test_async_factory_applies_defaults(self, clear_snowflake_env, spy_async_client, rsa_private_key_pem):
+    def test_async_factory_session_defaults_left_to_snowflake(
+        self, clear_snowflake_env, spy_async_client, rsa_private_key_pem
+    ):
         sc.create_async_snowflake_client(**self._base_kwargs(rsa_private_key_pem))
         kwargs = spy_async_client.call_args.kwargs
-        assert kwargs["timezone"] == "Pacific/Auckland"
-        assert kwargs["role"] == "NUI_LAMBDA"
+        assert kwargs["timezone"] is None
+        assert kwargs["role"] is None
         assert kwargs["parameters"] is None
         assert callable(kwargs["on_query"])
 
@@ -455,10 +458,39 @@ class TestCreateClient:
         )
         try:
             assert isinstance(client, SnowflakeClient)
-            assert client.role == "NUI_LAMBDA"
-            assert client.timezone == "Pacific/Auckland"
+            assert client.role is None
+            assert client.timezone is None
             assert client._parameters == {}
             assert client.on_query is not None
+        finally:
+            client.close()
+
+    def test_unset_session_defaults_stay_out_of_the_request(self, clear_snowflake_env, rsa_private_key_pem):
+        """role/timezone left as None send neither, so Snowflake's own defaults apply."""
+        client = sc.create_snowflake_client(
+            account="ab12345.ap-southeast-2",
+            user="tim",
+            private_key=rsa_private_key_pem,
+        )
+        try:
+            payload = client._build_payload("SELECT 1", None)
+            assert "role" not in payload
+            assert "TIMEZONE" not in payload.get("parameters", {})
+        finally:
+            client.close()
+
+    def test_explicit_session_values_reach_the_request(self, clear_snowflake_env, rsa_private_key_pem):
+        client = sc.create_snowflake_client(
+            account="ab12345.ap-southeast-2",
+            user="tim",
+            private_key=rsa_private_key_pem,
+            role="NUI_LAMBDA",
+            timezone="Pacific/Auckland",
+        )
+        try:
+            payload = client._build_payload("SELECT 1", None)
+            assert payload["role"] == "NUI_LAMBDA"
+            assert payload["parameters"]["TIMEZONE"] == "Pacific/Auckland"
         finally:
             client.close()
 
@@ -474,8 +506,8 @@ class TestCreateClient:
         )
         try:
             assert isinstance(client, AsyncSnowflakeClient)
-            assert client.role == "NUI_LAMBDA"
-            assert client.timezone == "Pacific/Auckland"
+            assert client.role is None
+            assert client.timezone is None
         finally:
             asyncio.run(client.aclose())
 
@@ -587,3 +619,10 @@ class TestPackageWiring:
         assert nui.create_async_snowflake_client is sc.create_async_snowflake_client
         assert nui.get_snowflake_credentials is sc.get_snowflake_credentials
         assert nui.redacting_query_logger is sc.redacting_query_logger
+
+    def test_no_baked_session_default_constants(self):
+        """The module names no role or timezone to fall back on; callers pass their own."""
+        assert not hasattr(sc, "DEFAULT_TIMEZONE")
+        assert not hasattr(sc, "DEFAULT_ROLE")
+        assert "DEFAULT_TIMEZONE" not in sc.__all__
+        assert "DEFAULT_ROLE" not in sc.__all__

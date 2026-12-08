@@ -74,10 +74,10 @@ default, and value-key currency inference); that is evidence the rule bites, not
   org uses?) instead of a per-PR judgment call.
 - Convenience is pushed to the consuming edges; the core stays small, which also serves the
   optional-extras bundle-size goal.
-- One deliberate exception is on record: ADR-006 ships overridable `Pacific/Auckland` / `NUI_LAMBDA`
-  Snowflake session defaults, governed as a bounded exception in that ADR. The bright-line test still
-  holds everywhere else; a new baked geography/org default needs the same explicit, ADR-level
-  justification, or it is out.
+- The test admits no exception. The Snowflake adapter (ADR-006) leaves role and timezone to the
+  Snowflake user and account rather than baking `Pacific/Auckland` / `NUI_LAMBDA` session defaults,
+  which it carried as a bounded exception until 4.0.0. A new baked geography/org default needs an
+  explicit, ADR-level justification, or it is out.
 
 ## Load-bearing premises (supersede triggers)
 
