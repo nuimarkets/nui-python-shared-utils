@@ -48,12 +48,16 @@ vendor-neutral; all NUI opinion lives in the adapter
   (truncated) statement text and the *count* of bind parameters, never the bind values,
   JWTs, key material, or secret names. Callers can pass a custom `on_query` hook (for
   metrics, for example) or disable logging.
-- **Overridable session defaults.** `TIMEZONE='Pacific/Auckland'` and role `NUI_LAMBDA`
-  apply unless overridden. These are baked geography/org defaults, the class ADR-002 (and the
-  `AGENTS.md` DON'T list) caution against, and are kept here as a deliberate, bounded exception:
-  both are documented and overridable per call, so a consumer in another region or account
-  supplies its own at the factory call rather than inheriting a value that silently encodes
-  one geography.
+- **No baked session defaults.** `role` and `timezone` default to `None`, which leaves
+  them out of the request. Snowflake then uses the user's `DEFAULT_ROLE`. No `TIMEZONE`
+  is sent. The SQL API documents that it ignores the user and account `TIMEZONE`, and
+  does not document which zone a statement runs in when the request sends none, so a
+  caller whose results depend on the session timezone passes `timezone=` at the factory
+  call. Unlike the credential fields, neither has an
+  environment-variable tier: the adapter does not read `SNOWFLAKE_ROLE`. A service's role
+  belongs to its Snowflake user, which the account administrator sets, and the timezone a
+  query depends on belongs beside that query in the caller's code, so the adapter restates
+  neither.
 
 Import is guarded: using a factory without the extra raises a clear `ImportError` rather
 than failing at package import. Introduced in commit `d0af0b6` (PR #25).
@@ -70,8 +74,15 @@ than failing at package import. Introduced in commit `d0af0b6` (PR #25).
   this package). Rejected: the generic `snowflake-sql-api` package already owns that
   surface plus an offline test transport (`FakeSnowflake`); duplicating it here couples
   the shared utils to Snowflake's REST contract for no gain.
+- **Bake origin-platform session defaults (`TIMEZONE='Pacific/Auckland'`, role
+  `NUI_LAMBDA`), overridable per call.** Shipped from 1.4.0 to 3.x, removed in 4.0.0.
+  Rejected: both encode one organisation's geography and role, the class ADR-002 rules
+  out, and neither was needed. Every known caller passed its own role, most passed their
+  own timezone, and the rest read the session timezone only where a filter binds a zoneless
+  date, which each caller fixes when it bumps its pin. A baked role also
+  fails outright for a user it is not granted to.
 - **Ship no Snowflake helper and let each consumer wire its own.** Rejected: credential
-  resolution, redaction, and session defaults are exactly the cross-consumer patterns a
+  resolution and redaction are exactly the cross-consumer patterns a
   shared layer exists to standardize; re-implementing them per service re-introduces
   drift and redaction gaps.
 
@@ -86,7 +97,7 @@ than failing at package import. Introduced in commit `d0af0b6` (PR #25).
   offers no `ALTER SESSION` escape hatch, so Monday-first weeks must be set on the
   Snowflake user/role default instead. Capabilities outside the REST surface (native
   result streaming, stateful session mutation) are unavailable by construction.
-- One credential/redaction/session-default contract across sync and async consumers;
+- One credential and redaction contract across sync and async consumers;
   bind values and key material stay out of logs by default.
 
 ## Load-bearing premises (supersede triggers)

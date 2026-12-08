@@ -62,9 +62,15 @@ with create_snowflake_client(
     )
 ```
 
-The adapter applies NUI defaults for `role="NUI_LAMBDA"` and
-`timezone="Pacific/Auckland"`. Override role, warehouse, database, schema, and
-timezone explicitly for service accounts that need narrower production access.
+The adapter sets no role or timezone of its own. Left out, `role` and `timezone`
+stay out of the request, and Snowflake uses the user's `DEFAULT_ROLE`. No `TIMEZONE`
+is sent. The SQL API documents that it ignores the user and account `TIMEZONE`, and
+does not document which zone a statement runs in when the request sends none, so pass
+`timezone=` whenever a query's results depend on the session timezone: `CURRENT_DATE`,
+a `TIMESTAMP_LTZ` cast to a date or to text, and a zoneless date or timestamp string or
+naive `datetime` parameter compared with a `TIMESTAMP_LTZ` or `TIMESTAMP_TZ` column.
+Set role, warehouse, database and schema explicitly for service accounts that need
+narrower production access.
 
 ## Async Usage
 

@@ -8,12 +8,16 @@ all NUI specifics live here:
 - **Keypair from Secrets Manager.** Credentials (account, user, PEM private key,
   optional passphrase) are loaded from AWS Secrets Manager by default, with
   environment-variable and explicit-argument overrides.
-- **NUI session defaults.** ``TIMEZONE='Pacific/Auckland'`` and role
-  ``NUI_LAMBDA`` are applied unless overridden. (``WEEK_START`` is *not* set: the
-  SQL API only accepts an allow-list of session parameters in a request and
-  rejects ``WEEK_START`` with HTTP 400. The API is stateless per statement, so
-  ``ALTER SESSION`` cannot substitute. Set it on the Snowflake user/role default
-  if a consumer needs Monday-first weeks.)
+- **No baked session defaults.** ``role`` and ``timezone`` default to ``None``,
+  which leaves them out of the request. Snowflake then uses the user's
+  ``DEFAULT_ROLE``. No ``TIMEZONE`` is sent. The SQL API documents that it
+  ignores the user and account ``TIMEZONE``, and does not document which zone a
+  statement runs in when the request sends none, so pass ``timezone=`` whenever
+  results depend on the session timezone. (``WEEK_START`` cannot
+  be set here: the SQL API only accepts an allow-list of session parameters in a
+  request and rejects ``WEEK_START`` with HTTP 400. The API is stateless per
+  statement, so ``ALTER SESSION`` cannot substitute. Set it on the Snowflake
+  user/role default if a consumer needs Monday-first weeks.)
 - **Redacted query logging.** A logging hook records the statement text
   (truncated) and the *number* of bind parameters, never the bind values, JWTs,
   key material, or secret names.
@@ -55,18 +59,12 @@ except ModuleNotFoundError as exc:  # pragma: no cover - flag is patched in test
     SNOWFLAKE_SQL_API_AVAILABLE = False
 
 __all__ = [
-    "DEFAULT_TIMEZONE",
-    "DEFAULT_ROLE",
     "DEFAULT_SECRET_NAME",
     "get_snowflake_credentials",
     "create_snowflake_client",
     "create_async_snowflake_client",
     "redacting_query_logger",
 ]
-
-#: NUI session defaults. Every one of these is overridable per call.
-DEFAULT_TIMEZONE = "Pacific/Auckland"
-DEFAULT_ROLE = "NUI_LAMBDA"
 
 #: Secrets Manager secret name used when none is supplied via argument or the
 #: ``SNOWFLAKE_CREDENTIALS_SECRET`` environment variable.
@@ -318,11 +316,11 @@ def create_snowflake_client(
     user: Optional[str] = None,
     private_key: Optional[Union[bytes, str]] = None,
     private_key_passphrase: Optional[str] = None,
-    role: Optional[str] = DEFAULT_ROLE,
+    role: Optional[str] = None,
     warehouse: Optional[str] = None,
     database: Optional[str] = None,
     schema: Optional[str] = None,
-    timezone: Optional[str] = DEFAULT_TIMEZONE,
+    timezone: Optional[str] = None,
     parameters: Optional[Dict[str, Any]] = None,
     logger: Optional[logging.Logger] = None,
     log_queries: bool = True,
@@ -331,12 +329,14 @@ def create_snowflake_client(
     user_agent: Optional[str] = None,
     **client_kwargs: Any,
 ) -> "SnowflakeClient":
-    """Construct a synchronous Snowflake client with NUI defaults.
+    """Construct a synchronous Snowflake client.
 
     This is the adapter's default entry point. Credentials are resolved via
-    :func:`get_snowflake_credentials`; NUI session defaults (timezone, role) are
-    applied unless overridden; a redacting query-logging hook is wired in unless
-    ``log_queries=False`` or a custom ``on_query`` is given.
+    :func:`get_snowflake_credentials`; a redacting query-logging hook is wired in
+    unless ``log_queries=False`` or a custom ``on_query`` is given. ``role`` and
+    ``timezone`` are sent only when given. Left as ``None``, Snowflake uses the
+    user's ``DEFAULT_ROLE``, and no ``TIMEZONE`` is sent: pass ``timezone=``
+    whenever results depend on the session timezone.
 
     Extra keyword arguments (``timeout``, ``statement_timeout``,
     ``poll_interval``, ``retry_policy``, ``host`` ...) pass straight through to
@@ -376,11 +376,11 @@ def create_async_snowflake_client(
     user: Optional[str] = None,
     private_key: Optional[Union[bytes, str]] = None,
     private_key_passphrase: Optional[str] = None,
-    role: Optional[str] = DEFAULT_ROLE,
+    role: Optional[str] = None,
     warehouse: Optional[str] = None,
     database: Optional[str] = None,
     schema: Optional[str] = None,
-    timezone: Optional[str] = DEFAULT_TIMEZONE,
+    timezone: Optional[str] = None,
     parameters: Optional[Dict[str, Any]] = None,
     logger: Optional[logging.Logger] = None,
     log_queries: bool = True,
@@ -389,7 +389,7 @@ def create_async_snowflake_client(
     user_agent: Optional[str] = None,
     **client_kwargs: Any,
 ) -> "AsyncSnowflakeClient":
-    """Construct an asynchronous Snowflake client with NUI defaults.
+    """Construct an asynchronous Snowflake client.
 
     Async parity with :func:`create_snowflake_client`. Use only inside a Lambda
     already running on an event loop; the sync client is the NUI default

@@ -8,6 +8,22 @@ that contained them.
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- `create_snowflake_client()` and `create_async_snowflake_client()` no longer default
+  `timezone` to `"Pacific/Auckland"` or `role` to `"NUI_LAMBDA"`. Both default to `None`,
+  which leaves them out of the request: Snowflake uses the user's `DEFAULT_ROLE`, and no
+  `TIMEZONE` is sent. The SQL API documents that it ignores the user and account
+  `TIMEZONE`, and does not document which zone a statement runs in when the request sends
+  none, so do not rely on either. The `DEFAULT_TIMEZONE` and `DEFAULT_ROLE` constants are
+  removed from `nui_shared_utils.snowflake_client`. To keep the 3.x behaviour, pass
+  `timezone="Pacific/Auckland"` and `role="NUI_LAMBDA"` at the factory call. A query whose
+  results depend on the session timezone (`CURRENT_DATE`, a `TIMESTAMP_LTZ` cast to a date
+  or to text, a zoneless date or timestamp string or naive `datetime` parameter compared
+  with a `TIMESTAMP_LTZ` or `TIMESTAMP_TZ` column) should pass `timezone=` explicitly
+  either way. A `TIMEZONE` passed through `parameters=` now applies when `timezone=` is
+  omitted; in 3.x the default overwrote it.
+
 ## [3.0.1] - 2026-12-02
 
 ### Fixed
