@@ -50,9 +50,10 @@ vendor-neutral; all NUI opinion lives in the adapter
   metrics, for example) or disable logging.
 - **No baked session defaults.** `role` and `timezone` default to `None`, which leaves
   them out of the request. Snowflake then uses the user's `DEFAULT_ROLE`. No `TIMEZONE`
-  is sent, and the SQL API ignores the user and account `TIMEZONE` settings when it
-  formats results, so a caller whose results depend on the session timezone passes
-  `timezone=` at the factory call. Unlike the credential fields, neither has an
+  is sent. The SQL API documents that it ignores the user and account `TIMEZONE`, and
+  does not document which zone a statement runs in when the request sends none, so a
+  caller whose results depend on the session timezone passes `timezone=` at the factory
+  call. Unlike the credential fields, neither has an
   environment-variable tier: the adapter does not read `SNOWFLAKE_ROLE`. A service's role
   belongs to its Snowflake user, which the account administrator sets, and the timezone a
   query depends on belongs beside that query in the caller's code, so the adapter restates
@@ -77,7 +78,8 @@ than failing at package import. Introduced in commit `d0af0b6` (PR #25).
   `NUI_LAMBDA`), overridable per call.** Shipped from 1.4.0 to 3.x, removed in 4.0.0.
   Rejected: both encode one organisation's geography and role, the class ADR-002 rules
   out, and neither was needed. Every known caller passed its own role, most passed their
-  own timezone, and the rest ran no SQL that reads the session timezone. A baked role also
+  own timezone, and the rest read the session timezone only where a filter binds a zoneless
+  date, which each caller fixes when it bumps its pin. A baked role also
   fails outright for a user it is not granted to.
 - **Ship no Snowflake helper and let each consumer wire its own.** Rejected: credential
   resolution and redaction are exactly the cross-consumer patterns a
