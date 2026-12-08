@@ -17,7 +17,9 @@ that contained them.
   `DEFAULT_ROLE` constants are removed from `nui_shared_utils.snowflake_client`. To keep
   the 3.x behaviour, pass `timezone="Pacific/Auckland"` and `role="NUI_LAMBDA"` at the
   factory call; a query whose results depend on the session timezone (`CURRENT_DATE`, a
-  `TIMESTAMP_LTZ` cast to a date) should pass `timezone=` explicitly either way.
+  `TIMESTAMP_LTZ` cast to a date) should pass `timezone=` explicitly either way. A
+  `TIMEZONE` passed through `parameters=` now applies when `timezone=` is omitted; in 3.x
+  the default overwrote it.
 
 ## [3.0.1] - 2026-12-02
 
