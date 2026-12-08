@@ -479,6 +479,19 @@ class TestCreateClient:
         finally:
             client.close()
 
+    def test_parameters_timezone_applies_when_timezone_omitted(self, clear_snowflake_env, rsa_private_key_pem):
+        """With no timezone= of its own, the adapter leaves a parameters= TIMEZONE in place."""
+        client = sc.create_snowflake_client(
+            account="ab12345.ap-southeast-2",
+            user="tim",
+            private_key=rsa_private_key_pem,
+            parameters={"TIMEZONE": "UTC"},
+        )
+        try:
+            assert client._build_payload("SELECT 1", None)["parameters"]["TIMEZONE"] == "UTC"
+        finally:
+            client.close()
+
     def test_explicit_session_values_reach_the_request(self, clear_snowflake_env, rsa_private_key_pem):
         client = sc.create_snowflake_client(
             account="ab12345.ap-southeast-2",
