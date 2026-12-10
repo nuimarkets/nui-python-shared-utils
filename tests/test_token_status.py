@@ -616,10 +616,11 @@ class TestBreaker:
         assert check(clock, jti="other").status is TokenStatus.ACTIVE
 
     def test_a_budget_spent_before_the_call_opens_nothing(self, issuer, monkeypatch, clock):
-        monkeypatch.setattr(ts, "DEADLINE_SECONDS", 0.2)
+        elapsed = Clock(now=100.0)
+        monkeypatch.setattr(ts, "time", SimpleNamespace(monotonic=elapsed, time=time.time))
 
         def answer_at_the_deadline(call):
-            time.sleep(max(0.0, call["deadline"] - time.monotonic()))
+            elapsed.now = call["deadline"]  # the token fetch takes the whole budget
             return token_response("slow")
 
         issuer.token_queue = [answer_at_the_deadline]
@@ -943,22 +944,25 @@ class TestMachineToken:
         (line,) = records(caplog, "Token revocation: machine token refresh failed, using the current one")
         assert line.detail == "http_500"
 
-    def test_a_stalled_refresh_still_leaves_time_for_the_status_call(self, issuer, clock):
+    def test_a_stalled_refresh_still_leaves_time_for_the_status_call(self, issuer, monkeypatch, clock):
         issuer.token_queue = [token_response("first", expires_in=2 * 86_400)]
         check(clock, jti="j1")
         clock.advance(86_400 + 10)
+        elapsed = Clock(now=100.0)
+        monkeypatch.setattr(ts, "time", SimpleNamespace(monotonic=elapsed, time=time.time))
 
         def stall_until_deadline(call):
-            time.sleep(max(0.0, call["deadline"] - time.monotonic()))
+            elapsed.now = call["deadline"]  # the refetch takes its whole share of the budget
             raise TransportError("timeout")
 
         issuer.token_queue = [stall_until_deadline]
-        started = time.monotonic()
         result = check(clock, jti="j2")
 
         assert result.status is TokenStatus.ACTIVE
         assert issuer.bearer(1) == "Bearer first"
-        assert time.monotonic() - started < ts.DEADLINE_SECONDS
+        assert issuer.status_calls[1]["deadline"] - issuer.token_calls[1]["deadline"] == pytest.approx(
+            ts.DEADLINE_SECONDS / 2
+        )
 
     def test_a_first_fetch_gets_the_whole_budget(self, issuer, clock):
         check(clock)
@@ -1475,6 +1479,23 @@ class TestNeverRaises:
         assert ts.should_reject_token(claims) is False
         assert JTI not in ts._cache  # an active answer for an "expired" token is not cached
 
+    @pytest.mark.parametrize("exp", [None, "soon", [1]])
+    def test_unusable_exp_still_applies_a_revoked_answer(self, issuer, monkeypatch, clock, exp):
+        # validate_jwt accepts a token with no exp, so a revocation must still reach one.
+        configure(monkeypatch, mode="enforce", fail="open")
+        issuer.status_default = answer(False)
+        claims = claims_for(clock)
+        claims["exp"] = exp
+
+        assert ts.should_reject_token(claims) is True
+
+    @pytest.mark.parametrize("fail, rejected", [("open", False), ("closed", True)])
+    def test_an_error_before_the_check_is_decided_by_fail(self, issuer, monkeypatch, clock, fail, rejected):
+        configure(monkeypatch, mode="enforce", fail=fail)
+        monkeypatch.setattr(ts, "_exp_seconds", lambda raw: (_ for _ in ()).throw(RuntimeError("bug")))
+
+        assert ts.should_reject_token(claims_for(clock)) is rejected
+
 
 # ---------------------------------------------------------------------------
 # require_auth and check_auth with a signed RS256 token
@@ -1611,7 +1632,10 @@ def _read_request(conn: socket.socket) -> Optional[dict]:
         headers[name.strip().lower()] = value.strip()
     length = int(headers.get("content-length", "0"))
     while len(body) < length:
-        body += conn.recv(4096)
+        chunk = conn.recv(4096)
+        if not chunk:
+            return None  # the client closed mid-body
+        body += chunk
     method, path, _ = lines[0].split(" ", 2)
     return {"method": method, "path": path, "headers": headers, "body": body, "raw_head": head}
 
@@ -1721,9 +1745,12 @@ def stall_after_headers(conn, request, server):
 
 
 def drip(raw: bytes, interval: float = 0.5) -> Callable:
+    """Send one byte per ``interval``, for at most 10 seconds, as ``hold`` waits."""
+
     def handler(conn, request, server):
+        stop = time.monotonic() + 10
         for byte in raw:
-            if server.closing.wait(interval):
+            if server.closing.wait(interval) or time.monotonic() > stop:
                 return
             conn.sendall(bytes([byte]))
 
@@ -2286,9 +2313,12 @@ class TestDeadline:
 
         started = time.monotonic()
         claims = require_auth({"headers": {"Authorization": f"Bearer {token}"}})
+        elapsed = time.monotonic() - started
 
         assert claims["jti"] == JTI
-        assert time.monotonic() - started < ts.DEADLINE_SECONDS + SLACK
+        # The check reached the stalled route and waited out the deadline; a skipped check returns at once.
+        assert json.loads(status_server.requests[0]["body"]) == {"jti": JTI}
+        assert ts.DEADLINE_SECONDS - 0.1 <= elapsed < ts.DEADLINE_SECONDS + SLACK
 
     def test_require_auth_against_a_real_issuer_refuses_a_revoked_token(
         self, servers, monkeypatch, rsa_keypair, mock_jwt_secret
