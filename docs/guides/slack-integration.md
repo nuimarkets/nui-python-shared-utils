@@ -257,7 +257,15 @@ is a link whose label can hide where it goes. `SlackBlockBuilder` passes its tex
 unchanged, so a value someone else wrote (a customer-typed name, a request header, an
 exception message from an upstream service) can post any of these. Pass each such value
 through `escape_mrkdwn`, which escapes `&`, `<` and `>`, and leave the markup you add
-yourself outside it:
+yourself outside it.
+
+Escaping covers the angle-bracket syntax only. In a block's `mrkdwn` text object Slack
+also turns a bare `@here` or `@everyone` into a mention unless the object sets
+`"verbatim": true`, which keeps markdown and the `<...>` syntax you write yourself. The
+builder does not set it, so build the text object yourself for untrusted text, or use a
+`plain_text` object when the text needs no formatting at all. `*`, `_`, `~` and backticks
+in the value still format either way. The top-level `text` of a message is not
+auto-parsed unless you pass `link_names`.
 
 ```python
 from nui_shared_utils import SlackBlockBuilder, escape_mrkdwn

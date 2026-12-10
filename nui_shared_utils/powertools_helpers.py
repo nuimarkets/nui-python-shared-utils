@@ -292,7 +292,7 @@ def powertools_handler(
                         # An exception message can quote text the handler did not write
                         # (an upstream response body, a field from the event), so every
                         # value is escaped before it reaches Slack as mrkdwn.
-                        from .slack_formatter import escape_mrkdwn
+                        from .slack_escape import escape_mrkdwn
 
                         function_name = context.function_name if hasattr(context, "function_name") else "unknown"
                         error_message = f"*Lambda Error: {escape_mrkdwn(service_name)}*\n\n"

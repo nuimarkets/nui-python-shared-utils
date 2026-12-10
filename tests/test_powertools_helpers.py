@@ -3,6 +3,9 @@ Tests for AWS Powertools integration utilities.
 """
 
 import logging
+import os
+import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -971,3 +974,48 @@ def test_copied_worker_context_expires_on_handler_exit(invocation_slack):
         finally:
             release.set()
         assert "123456789012" not in future.result(timeout=5)
+
+
+_NO_TZDATA_ALERT_SCRIPT = r"""
+import sys
+sys.modules["tzdata"] = None  # with PYTHONTZPATH empty, ZoneInfo has no data source left
+
+from unittest.mock import MagicMock
+from nui_shared_utils import powertools_helpers
+
+sent = []
+client = MagicMock()
+client.send_message.side_effect = lambda **kwargs: sent.append(kwargs["text"])
+powertools_helpers._ensure_slack_client_loaded = lambda: None
+powertools_helpers.SLACK_CLIENT_AVAILABLE = True
+powertools_helpers.SlackClient = lambda **kwargs: client
+
+
+@powertools_helpers.powertools_handler(service_name="svc", slack_alert_channel="#errors")
+def handler(event, context):
+    raise ValueError("<!channel> boom")
+
+
+context = MagicMock()
+context.function_name = "fn"
+handler({}, context)
+print("timezone_loaded=%s" % ("nui_shared_utils.timezone" in sys.modules))
+print("alerts=%d" % len(sent))
+print("escaped=%s" % ("&lt;!channel&gt; boom" in sent[0] if sent else False))
+"""
+
+
+def test_slack_alert_sent_and_escaped_without_timezone_data(tmp_path):
+    """The alert path must not load timezone data: on a host without system tzdata or
+    the tzdata package that import raises, and the alert would be skipped."""
+    result = subprocess.run(
+        [sys.executable, "-c", _NO_TZDATA_ALERT_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "PYTHONTZPATH": str(tmp_path), "AWS_LAMBDA_RUNTIME_API": ""},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "timezone_loaded=False" in result.stdout
+    assert "alerts=1" in result.stdout
+    assert "escaped=True" in result.stdout
