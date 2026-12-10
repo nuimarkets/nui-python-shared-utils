@@ -194,7 +194,10 @@ def _now() -> float:
 
 
 def _monotonic() -> float:
-    """Elapsed-time clock for the 30 second ``active`` bound, which a wall-clock step back must not lengthen."""
+    """
+    Elapsed-time clock for the 30 second ``active`` bound, the breaker and the log
+    windows, none of which a wall-clock step back may lengthen.
+    """
     return time.monotonic()
 
 
@@ -376,7 +379,7 @@ def _announce(mode: str, fail: str, url: str) -> None:
     except ValueError:
         url_host = None
     settings = (mode, fail, url_host)
-    now = _now()
+    now = _monotonic()
     with _lock:
         if _announced is not None and _announced[0] == settings and now - _announced[1] < STARTUP_LOG_INTERVAL:
             return
@@ -427,7 +430,7 @@ def _sampled() -> bool:
 
 def _first_in_window(name: str, seconds: float) -> bool:
     """True the first time this process asks for ``name`` in each window."""
-    now = _now()
+    now = _monotonic()
     with _lock:
         last = _last_logged.get(name)
         if last is not None and now - last < seconds:
@@ -487,7 +490,7 @@ def _resolve(url: str, jti: str, exp: float, deadline: float) -> Tuple[TokenStat
     if cached is not None:
         return cached, True, None, None
 
-    if _breaker_is_open(t0):
+    if _breaker_is_open(m0):
         return TokenStatus.UNAVAILABLE, False, "breaker_open", None
 
     answer, detail = _ask(url, jti, deadline)
@@ -564,15 +567,15 @@ def _store(jti: str, entry: _Entry) -> None:
         _cache.popitem(last=False)
 
 
-def _breaker_is_open(now: float) -> bool:
+def _breaker_is_open(mono: float) -> bool:
     with _lock:
-        return _breaker_until > now
+        return _breaker_until > mono
 
 
 def _open_breaker() -> None:
     global _breaker_until
     with _lock:
-        _breaker_until = _now() + BREAKER_SECONDS
+        _breaker_until = _monotonic() + BREAKER_SECONDS
 
 
 def _issuer_failed(reason: str) -> bool:

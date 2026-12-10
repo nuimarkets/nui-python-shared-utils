@@ -508,6 +508,17 @@ class TestBreaker:
         assert resumed.status is TokenStatus.ACTIVE
         assert len(issuer.status_calls) == 2
 
+    def test_a_wall_clock_step_back_does_not_lengthen_the_breaker(self, issuer, clock):
+        issuer.status_queue = [HttpResponse(503, b"")]
+        assert check(clock).reason == "http_503"
+        clock.advance(11)
+        clock.now -= 20  # 11 s after the failure by elapsed time, 9 s before it by wall time
+
+        result = check(clock, jti="other")
+
+        assert result.status is TokenStatus.ACTIVE
+        assert len(issuer.status_calls) == 2
+
     def test_breaker_open_does_not_extend_the_breaker(self, issuer, clock):
         issuer.status_default = HttpResponse(500, b"")
         check(clock)
@@ -1314,6 +1325,16 @@ class TestLogging:
 
         (line,) = records(caplog, "Token revocation: would reject")
         assert (line.result, line.reason) == ("unavailable", "http_500")
+
+    def test_a_wall_clock_step_back_does_not_mute_a_warning(self, issuer, clock, caplog):
+        issuer.status_default = HttpResponse(404, b"")  # unavailable, and opens no breaker
+        ts.should_reject_token(claims_for(clock, jti="first"))
+        clock.advance(61)
+        clock.now -= 120  # a minute later by elapsed time, a minute earlier by wall time
+
+        ts.should_reject_token(claims_for(clock, jti="second"))
+
+        assert len(records(caplog, "Token revocation: status unavailable")) == 2
 
     def test_unavailable_warning_at_most_once_a_minute(self, issuer, clock, caplog):
         message = "Token revocation: status unavailable"
