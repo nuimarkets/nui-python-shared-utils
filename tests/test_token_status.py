@@ -180,8 +180,12 @@ def records(caplog, message: str) -> list:
 class TestOffUnlessConfigured:
     @pytest.mark.parametrize("fail, rejected", [("open", False), ("closed", True)])
     def test_url_unset_is_unavailable_with_no_call_and_fail_decides(self, monkeypatch, clock, fail, rejected):
-        # pytest.fail raises a BaseException, which no handler in the check can swallow.
+        # pytest.fail stops a call made on the test's thread, but get_secret runs on a worker thread,
+        # where it would only end that thread, so every call is recorded as well.
+        calls = []
+
         def no_call(*args, **kwargs):
+            calls.append(args)
             pytest.fail("no request expected")
 
         monkeypatch.setattr(ts, "send", no_call)
@@ -192,6 +196,7 @@ class TestOffUnlessConfigured:
         monkeypatch.setenv("TOKEN_STATUS_CREDENTIALS_SECRET", "issuer/client")
 
         assert ts.should_reject_token(claims_for(clock)) is rejected
+        assert calls == []
         assert len(ts._cache) == 0
         assert ts._machine_token is None
         assert ts._breaker_until == 0.0
@@ -252,6 +257,14 @@ class TestOffUnlessConfigured:
         assert ts.should_reject_token(claims_for(clock)) is False
         (line,) = records(caplog, "Token revocation: unrecognised setting, using the default")
         assert line.fail_setting == "shut"
+
+    def test_unrecognised_fail_while_off_warns_nothing(self, monkeypatch, clock, caplog):
+        # The fail setting is read only while the mode is shadow or enforce.
+        caplog.set_level(logging.DEBUG, logger="nui_shared_utils.token_status")
+        monkeypatch.setenv("TOKEN_REVOCATION_FAIL", "shut")
+
+        assert ts.should_reject_token(claims_for(clock)) is False
+        assert caplog.records == []
 
     def test_settings_are_case_insensitive(self, issuer, monkeypatch, clock):
         monkeypatch.setenv("TOKEN_REVOCATION_MODE", " Enforce ")
@@ -1212,6 +1225,19 @@ class TestOneCallPerKey:
             release.set()
 
         assert elapsed < 1.0 + SLACK
+
+    def test_a_spent_deadline_starts_no_call(self):
+        release = threading.Event()
+        before = set(threading.enumerate())
+        try:
+            with pytest.raises(TransportError):
+                ts._call_before(time.monotonic() - 0.01, "dns:issuer.test:443", lambda: release.wait(5))
+            started = self.new_threads(before)
+        finally:
+            release.set()
+
+        assert started == []
+        assert ts._flights == {}
 
     def test_a_thread_that_cannot_start_frees_its_key(self, monkeypatch):
         class NoThreads:
