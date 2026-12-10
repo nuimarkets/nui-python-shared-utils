@@ -1,7 +1,7 @@
 """
 Escaping for text placed in Slack ``mrkdwn``.
 
-Kept free of imports so the error path in ``powertools_handler`` can use it without
+Imports nothing from the package, so the error path in ``powertools_handler`` can use it without
 loading timezone data, which a host without system tzdata or the ``tzdata`` package
 cannot provide.
 """

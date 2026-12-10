@@ -16,7 +16,7 @@ that contained them.
   label hides their target. It leaves `*`, `_`, `~` and backticks formatting, and in block
   text Slack still turns a bare `@here` into a mention unless the text object sets
   `"verbatim": true`; the Slack integration guide covers both. Exported from
-  `nui_shared_utils`, and imports nothing, so it works without timezone data.
+  `nui_shared_utils`, and imports nothing from the package, so it works without timezone data.
 
 ### Fixed
 
