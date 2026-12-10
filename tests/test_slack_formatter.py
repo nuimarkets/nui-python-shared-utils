@@ -643,7 +643,7 @@ class TestEscapeMrkdwn:
 
     def test_escapes_ampersand_first(self):
         """An entity already in the text is shown as typed, not decoded by Slack."""
-        assert escape_mrkdwn("&lt;") == "&amp;lt;"
+        assert escape_mrkdwn("&lt;<") == "&amp;lt;&lt;"
 
     def test_leaves_plain_text_unchanged(self):
         assert escape_mrkdwn("Fonterra *NZMP* 1,000 MT") == "Fonterra *NZMP* 1,000 MT"

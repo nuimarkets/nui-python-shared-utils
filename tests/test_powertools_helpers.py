@@ -226,12 +226,12 @@ class TestPowertoolsHandler:
             with patch("nui_shared_utils.powertools_helpers.SlackClient", return_value=mock_slack_client):
                 from nui_shared_utils.powertools_helpers import powertools_handler
 
-                @powertools_handler(service_name="test-service", slack_alert_channel="#errors")
+                @powertools_handler(service_name="svc<x>", slack_alert_channel="#errors")
                 def handler(event, context):
                     raise ValueError("<!channel> <https://attacker.example|Re-authenticate> & more")
 
                 mock_context = MagicMock()
-                mock_context.function_name = "test-function"
+                mock_context.function_name = "fn<y>"
 
                 handler({"test": "event"}, mock_context)
 
@@ -242,8 +242,8 @@ class TestPowertoolsHandler:
                 )
                 assert "<!" not in text
                 assert "<https://" not in text
-                assert text.startswith("*Lambda Error: test-service*")
-                assert text.endswith("Function: `test-function`")
+                assert text.startswith("*Lambda Error: svc&lt;x&gt;*")
+                assert text.endswith("Function: `fn&lt;y&gt;`")
 
     def test_graceful_slack_failure(self, monkeypatch):
         """Test decorator handles Slack client failures gracefully"""
