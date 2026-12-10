@@ -8,6 +8,18 @@ that contained them.
 
 ## [Unreleased]
 
+### Added
+
+- `escape_mrkdwn(value)` renders any value as literal text inside Slack `mrkdwn` by
+  escaping `&`, `<` and `>`, so text the caller does not control (an exception message,
+  a request header, a name a customer typed) cannot post `<!channel>`, user or channel
+  references, or links whose label hides their target. Exported from `nui_shared_utils`.
+
+### Fixed
+
+- The `powertools_handler` Slack alert escapes the service name, exception type, exception
+  message and function name, so an exception quoting upstream text shows it as typed.
+
 ## [3.0.1] - 2026-12-02
 
 ### Fixed

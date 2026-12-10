@@ -212,6 +212,36 @@ class TestPowertoolsHandler:
                 assert "ValueError" in call_args[1]["text"]
                 assert "Test error" in call_args[1]["text"]
 
+    def test_slack_alert_renders_exception_text_literally(self, monkeypatch):
+        """An exception can quote text the handler did not write, such as an upstream
+        response body, so the alert must not let it post mentions or links."""
+        monkeypatch.delenv("AWS_LAMBDA_RUNTIME_API", raising=False)
+
+        mock_slack_client = MagicMock()
+
+        with patch("nui_shared_utils.powertools_helpers.SLACK_CLIENT_AVAILABLE", True):
+            with patch("nui_shared_utils.powertools_helpers.SlackClient", return_value=mock_slack_client):
+                from nui_shared_utils.powertools_helpers import powertools_handler
+
+                @powertools_handler(service_name="test-service", slack_alert_channel="#errors")
+                def handler(event, context):
+                    raise ValueError("<!channel> <https://attacker.example|Re-authenticate> & more")
+
+                mock_context = MagicMock()
+                mock_context.function_name = "test-function"
+
+                handler({"test": "event"}, mock_context)
+
+                text = mock_slack_client.send_message.call_args[1]["text"]
+                assert (
+                    "Error: `ValueError: &lt;!channel&gt; &lt;https://attacker.example|Re-authenticate&gt; &amp; more`"
+                    in text
+                )
+                assert "<!" not in text
+                assert "<https://" not in text
+                assert text.startswith("*Lambda Error: test-service*")
+                assert text.endswith("Function: `test-function`")
+
     def test_graceful_slack_failure(self, monkeypatch):
         """Test decorator handles Slack client failures gracefully"""
         monkeypatch.delenv("AWS_LAMBDA_RUNTIME_API", raising=False)

@@ -249,6 +249,27 @@ blocks = (builder
 slack.send_message(channel="#deployments", text="Deployment update", blocks=blocks)
 ```
 
+### Text you do not control
+
+Slack reads `<...>` in `mrkdwn` as control syntax: `<!channel>` notifies the whole
+channel, `<@U123>` and `<#C123>` reference a user or channel, and `<https://host|label>`
+is a link whose label can hide where it goes. `SlackBlockBuilder` passes its text through
+unchanged, so a value someone else wrote (a customer-typed name, a request header, an
+exception message from an upstream service) can post any of these. Pass each such value
+through `escape_mrkdwn`, which escapes `&`, `<` and `>`, and leave the markup you add
+yourself outside it:
+
+```python
+from nui_shared_utils import SlackBlockBuilder, escape_mrkdwn
+
+blocks = (
+    SlackBlockBuilder()
+    .add_section("Tender", escape_mrkdwn(tender_name))
+    .add_section(f"<{replay_url}|{escape_mrkdwn(user_email)}>")
+    .build()
+)
+```
+
 ### Messages with more than 50 blocks
 
 `build()` returns at most 50 blocks and logs a warning with the omitted count when

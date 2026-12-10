@@ -25,6 +25,26 @@ STATUS_EMOJI = {
 }
 
 
+def escape_mrkdwn(value: Any) -> str:
+    """Render a value as literal text inside Slack ``mrkdwn``.
+
+    Slack reads ``<...>`` in message text as control syntax: ``<!channel>`` and
+    ``<!here>`` notify everyone, ``<@U123>`` and ``<#C123>`` reference a user or
+    channel, and ``<https://host|label>`` is a link whose label can hide its target.
+    Text the caller does not control (an exception message, a request header,
+    a name a customer typed) reaches the channel as those controls unless ``&``,
+    ``<`` and ``>`` are escaped, which is all Slack needs to show it as typed.
+
+    Escape only the interpolated value, never markup the caller adds around it::
+
+        f"*Tender*\n{escape_mrkdwn(tender_name)}"
+        f"<{url}|{escape_mrkdwn(label)}>"
+
+    Non-string values are converted with ``str()`` first.
+    """
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 # Number formatting helpers
 def format_currency(value: float, currency: str) -> str:
     """Format a number as currency."""

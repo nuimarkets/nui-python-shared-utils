@@ -289,11 +289,15 @@ def powertools_handler(
                 # Send Slack alert if configured
                 if slack_client and slack_alert_channel:
                     try:
-                        error_message = f"*Lambda Error: {service_name}*\n\n"
-                        error_message += f"Error: `{type(e).__name__}: {str(e)}`\n"
-                        error_message += (
-                            f"Function: `{context.function_name if hasattr(context, 'function_name') else 'unknown'}`"
-                        )
+                        # An exception message can quote text the handler did not write
+                        # (an upstream response body, a field from the event), so every
+                        # value is escaped before it reaches Slack as mrkdwn.
+                        from .slack_formatter import escape_mrkdwn
+
+                        function_name = context.function_name if hasattr(context, "function_name") else "unknown"
+                        error_message = f"*Lambda Error: {escape_mrkdwn(service_name)}*\n\n"
+                        error_message += f"Error: `{escape_mrkdwn(type(e).__name__)}: {escape_mrkdwn(e)}`\n"
+                        error_message += f"Function: `{escape_mrkdwn(function_name)}`"
 
                         slack_client.send_message(
                             channel=slack_alert_channel,

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from nui_shared_utils.slack_formatter import (
+    escape_mrkdwn,
     format_currency,
     format_percentage,
     format_number,
@@ -631,3 +632,29 @@ class TestConvenienceFunctions:
         header_block = blocks[0]
         assert "CRITICAL" in header_block["text"]["text"]
         assert "🚨" in header_block["text"]["text"]
+
+
+class TestEscapeMrkdwn:
+    def test_escapes_slack_control_characters(self):
+        assert (
+            escape_mrkdwn("<!channel> <https://attacker.example|Sign in> & <@U123>")
+            == "&lt;!channel&gt; &lt;https://attacker.example|Sign in&gt; &amp; &lt;@U123&gt;"
+        )
+
+    def test_escapes_ampersand_first(self):
+        """An entity already in the text is shown as typed, not decoded by Slack."""
+        assert escape_mrkdwn("&lt;") == "&amp;lt;"
+
+    def test_leaves_plain_text_unchanged(self):
+        assert escape_mrkdwn("Fonterra *NZMP* 1,000 MT") == "Fonterra *NZMP* 1,000 MT"
+
+    def test_stringifies_non_strings(self):
+        assert escape_mrkdwn(None) == "None"
+        assert escape_mrkdwn(42) == "42"
+        assert escape_mrkdwn(ValueError("a<b")) == "a&lt;b"
+
+    def test_exported_from_package(self):
+        import nui_shared_utils
+
+        assert nui_shared_utils.escape_mrkdwn is escape_mrkdwn
+        assert "escape_mrkdwn" in nui_shared_utils.__all__

@@ -49,6 +49,7 @@ _LAZY_EXPORTS = {
     "format_nz_time": ("timezone", "format_nz_time"),
     # Slack formatting (no external deps)
     "SlackBlockBuilder": ("slack_formatter", "SlackBlockBuilder"),
+    "escape_mrkdwn": ("slack_formatter", "escape_mrkdwn"),
     "format_currency": ("slack_formatter", "format_currency"),
     "format_percentage": ("slack_formatter", "format_percentage"),
     "format_number": ("slack_formatter", "format_number"),
@@ -229,6 +230,7 @@ if TYPE_CHECKING:
         SEVERITY_EMOJI,
         STATUS_EMOJI,
         SlackBlockBuilder,
+        escape_mrkdwn,
         format_currency,
         format_daily_header,
         format_date_range,
