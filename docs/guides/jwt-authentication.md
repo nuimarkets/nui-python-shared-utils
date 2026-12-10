@@ -2,6 +2,8 @@
 
 RS256 JWT token validation for AWS Lambda functions behind API Gateway.
 
+**Last Updated**: 2026-12-11
+
 ## Overview
 
 The `jwt_auth` module validates RS256-signed JWTs using public keys stored in AWS Secrets Manager. It uses the pure-Python `rsa` package (~100KB) instead of PyJWT or `cryptography` (~35MB), keeping Lambda bundles small without needing a Lambda Layer.
@@ -166,21 +168,25 @@ time-claim types must be corrected by their issuer before use.
 ## Token Status Check (revocation)
 
 A resource server that validates JWTs on its own (signature and expiry) cannot see a revocation recorded at the
-token issuer, so a revoked token keeps working until it expires. With `TOKEN_STATUS_URL` set, `require_auth`
-asks the issuer whether the token is still active after `validate_jwt` succeeds, and caches the answer: an
-`active` one for at most 30 seconds, a `revoked` one until a minute past the token's expiry, and at least a minute.
-`validate_jwt` stays a pure signature and expiry check, and `check_auth` gets the check through `require_auth`.
+token issuer, so a revoked token keeps working until it expires. With `TOKEN_REVOCATION_MODE` set to `shadow` or
+`enforce`, `require_auth` asks the issuer at `TOKEN_STATUS_URL` whether the token is still active after
+`validate_jwt` succeeds, and caches the answer: an `active` one for at most 30 seconds, a `revoked` one until a
+minute past the token's expiry, and at least a minute. The mode is the switch: it defaults to `off`, so setting
+the URL alone checks nothing. `validate_jwt` stays a pure signature and expiry check, and `check_auth` gets the
+check through `require_auth`.
 
-While the issuer answers, a revocation takes effect within 30 seconds plus one call. While it cannot answer,
-`TOKEN_REVOCATION_FAIL` decides whether tokens are admitted.
+While the issuer answers, `enforce` refuses a token revoked there once any `active` answer cached for it has
+lapsed: within 30 seconds plus one call. `shadow` logs `would reject` and refuses nothing. While the issuer
+cannot answer, and with the URL unset, `TOKEN_REVOCATION_FAIL` decides whether tokens are admitted.
 
 ### How a check runs
 
 ```text
 require_auth(event)
   validate_jwt                                    signature and expiry, unchanged
-  TOKEN_STATUS_URL unset or mode off  -> claims   no cache read, no call, no token fetch
+  mode off                            -> claims   no cache read, no call, no token fetch
   check(jti, exp)                                 t0 = when the check starts
+    TOKEN_STATUS_URL unset or unusable            -> unavailable (no call)
     cached `revoked`                              -> revoked (hit)
     cached `active`, active_until > t0            -> active (hit)
     breaker open                                  -> unavailable (no call)
@@ -195,9 +201,9 @@ require_auth(event)
 
 | Result | Meaning | Cached |
 | --- | --- | --- |
-| `active` | 200 with `"active": true` | Until `t0 + 30` seconds, never past the token's `exp`. Written only when no entry exists, so a slow positive answer cannot replace a newer `revoked`. Not written once the token has expired. |
+| `active` | 200 with `"active": true` | Until `t0 + 30` seconds, never past the token's `exp`. The 30 seconds are also measured as elapsed time, so a wall clock stepping back cannot lengthen them. Written only when no live entry exists, so a slow positive answer cannot replace a newer `revoked`. Not written once the token has expired. |
 | `revoked` | 200 with `"active": false`, the only result that is a revocation | Overwrites any entry, for `max(60, exp + 60 - now)` seconds |
-| `unavailable` | Anything else: a connection failure or timeout, a status other than 200 (redirects included, never followed), a body that is not a JSON object with a boolean `active`, a body over 1 KB, no machine token, a spent deadline, the breaker open, or a token with no string `jti` | Nothing. An outcome that says the issuer, or the path to it, failed opens the breaker for 10 seconds (below), so cache misses skip the call until it lapses. Cached answers keep being served meanwhile. |
+| `unavailable` | Anything else: a connection failure or timeout, a status other than 200 (redirects included, never followed), a body that is not a JSON object with a boolean `active`, a body over 1 KB, no machine token, a spent deadline, the breaker open, a token with no string `jti`, or a status URL that is unset or unusable | Nothing. An outcome that says the issuer, or the path to it, failed opens the breaker for 10 seconds (below), so cache misses skip the call until it lapses. Cached answers keep being served meanwhile. |
 
 The breaker opens only on an outcome that says the issuer, or the path to it, failed, so that the next miss would
 most likely fail the same way:
@@ -207,7 +213,7 @@ most likely fail the same way:
 | A connection failure, or a timeout on the status call (`connection`) | No machine token (`machine_token`), whatever the token endpoint answered |
 | A 5xx, a 429, a redirect or any other status that is neither 200 nor a 4xx (`http_<status>`) | The deadline spent before the status call (`deadline`) |
 | A 200 that is no answer (`malformed`) or is over 1 KB (`oversized`) | Any other 4xx (`http_<status>`), 403 included: a refusal of this token or this request |
-| A 401 after the retry with a new machine token (`http_401`): the issuer refuses this service's client, so every check in the process would end the same way | A token with no string `jti` (`missing_jti`), or an error inside the check (`unexpected`) |
+| A 401 after the retry with a new machine token (`http_401`): the issuer refuses this service's client, so every check in the process would end the same way | A token with no string `jti` (`missing_jti`), a status URL unset (`not_configured`) or unusable (`invalid_url`), or an error inside the check (`unexpected`) |
 
 An outcome in the right-hand column opens nothing, so it recurs on every miss: while this process has no machine
 token and the token endpoint does not answer, each cache miss can spend the whole 2 second deadline, in `shadow`
@@ -230,9 +236,14 @@ The 2 second deadline is wall clock from the start of the check and covers DNS, 
 Secrets Manager read of its client), the status call and its body. Each TCP connection attempt is also capped at
 1 second. The HTTP exchange is a minimal HTTP/1.1 request with `Connection: close` over a socket, TLS for
 `https`, and the socket timeout is set to the time left before every receive, so a server that stalls or drips
-bytes cannot hold a request past the deadline. DNS lookups and the Secrets Manager read run on a daemon thread
-that the check stops waiting for at the deadline. The status body is read up to 1 KB and the token endpoint's
-up to 16 KB, since an RS256 access token alone can pass 1 KB. The client connects to the URL's host directly
+bytes cannot hold a request past the deadline. Both URLs must be `https`: the token request carries the client
+secret and the status call the machine token, so plain `http` is accepted only for a loopback host
+(`localhost`, 127.0.0.0/8, `::1`). Interim responses (`100 Continue`, `103 Early Hints`) are skipped, and the
+response head, interim heads included, is capped at 16 KB. DNS lookups and the Secrets Manager read run on a
+daemon thread that the check stops waiting for at the deadline; one per host or secret runs at a time, and a
+check that finds one running waits for its result instead of starting another, so a stall adds waiting checks,
+not threads. The status body is read up to 1 KB and the token endpoint's up to 16 KB, since an RS256 access
+token alone can pass 1 KB. The client connects to the URL's host directly
 and does not read `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`, so an egress path that needs a proxy reports every
 call as `unavailable`.
 
@@ -243,10 +254,10 @@ answers 401 as for any other invalid token.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `TOKEN_STATUS_URL` | unset | The issuer's status endpoint. Unset, the check is off whatever the mode. |
-| `TOKEN_REVOCATION_MODE` | `off` | `off`, `shadow` or `enforce`, case-insensitive. An unrecognised value is `off` and logs a warning. |
-| `TOKEN_REVOCATION_FAIL` | `open` | `open` admits a token whose status is `unavailable`; `closed` refuses it. An unrecognised value is `open` and logs a warning. |
-| `TOKEN_STATUS_TOKEN_URL` | unset | OAuth 2 token endpoint for this service's client-credentials grant |
+| `TOKEN_REVOCATION_MODE` | `off` | `off`, `shadow` or `enforce`, case-insensitive. The switch: `off` makes no check. An unrecognised value is `off` and logs a warning. |
+| `TOKEN_STATUS_URL` | unset | The issuer's status endpoint, `https` (plain `http` only to a loopback host). Unset while the mode is `shadow` or `enforce`, every check is `unavailable` with no call. |
+| `TOKEN_REVOCATION_FAIL` | `open` | `open` admits a token whose status is `unavailable`; `closed` refuses it. Read only while the mode is `shadow` or `enforce`; an unrecognised value is then `open` and logs a warning. |
+| `TOKEN_STATUS_TOKEN_URL` | unset | OAuth 2 token endpoint for this service's client-credentials grant, `https` (plain `http` only to a loopback host) |
 | `TOKEN_STATUS_CLIENT_ID` | unset | OAuth client ID. Used with `TOKEN_STATUS_CLIENT_SECRET` when both are set. |
 | `TOKEN_STATUS_CLIENT_SECRET` | unset | OAuth client secret |
 | `TOKEN_STATUS_CREDENTIALS_SECRET` | unset | When the two above are not both set: a Secrets Manager secret, `{"client_id": "...", "client_secret": "..."}`, read through `get_secret`, which keeps a read for 300 seconds |
@@ -257,9 +268,12 @@ answers 401 as for any other invalid token.
 | `shadow` | Both, writing the cache as `enforce` would | Nothing; logs `would reject` instead |
 | `enforce` | Both | `revoked`, and `unavailable` when `TOKEN_REVOCATION_FAIL` is `closed` |
 
-With `TOKEN_STATUS_URL` unset the check is off whatever `TOKEN_REVOCATION_FAIL` says, so `fail=closed` without a
-URL refuses nothing; a mode of `shadow` or `enforce` without a URL logs a `not_configured` warning. The 30 second active TTL, 60 second revoked grace,
-10 second breaker, 2 second deadline, 1 second connection timeout and 1% sample rate are fixed in this module.
+With the mode `shadow` or `enforce` and `TOKEN_STATUS_URL` unset, every check is `unavailable` (`not_configured`)
+with no call, cache read or token fetch, so `TOKEN_REVOCATION_FAIL` decides: `enforce` with `fail=closed` refuses
+every token, and `fail=open` admits them, with the `unavailable` warning at most once a minute. A status URL
+that is not `https`, or is plain `http` to a host that is not loopback, is `invalid_url` the same way. The 30
+second active TTL, 60 second revoked grace, 10 second breaker, 2 second deadline, 1 second connection timeout
+and 1% sample rate are fixed in this module.
 
 The machine token is fetched on the first check that misses the cache, with a form-encoded
 `grant_type=client_credentials` request, and reused until a day before it expires (from `expires_in`). A
@@ -272,9 +286,13 @@ used from the first fetch 300 seconds or more after the last read.
 With a Secrets Manager secret, the Lambda role needs `secretsmanager:GetSecretValue` on it, as for the JWT
 public key.
 
-### The issuer's endpoint
+### The issuer's endpoints
 
-The check expects an endpoint that:
+The status route is not RFC 7662 token introspection, which takes the token itself as a form field and answers
+with other fields: do not point `TOKEN_STATUS_URL` at an introspection endpoint. Its answers would not be about
+the caller's token, typically a 4xx on every check, which `fail=open` admits.
+
+The check expects a status route that:
 
 - accepts `POST` with `Authorization: Bearer <machine token>` and the JSON body `{"jti": "<token id>"}`;
 - answers `200` with `{"active": true}` or `{"active": false}`, and nothing else counts as an answer;
@@ -286,6 +304,14 @@ The check expects an endpoint that:
   status, with no new token: a new token from the same client cannot change a refusal of its scope, or a refusal
   from a gateway or firewall in front of the endpoint.
 
+And a token endpoint that:
+
+- accepts an OAuth 2 client-credentials grant sent as `client_secret_post`: a form-encoded `POST` of
+  `grant_type=client_credentials`, `client_id` and `client_secret`, with no `scope` and no Basic authentication;
+- answers `200` with a JSON object whose `access_token` is an RFC 6750 b64token and whose `expires_in` is a
+  finite, positive number of seconds. Anything else is `machine_token` with detail `malformed`, or
+  `http_<status>` for a status other than 200.
+
 ### Logging
 
 Lines go to the `nui_shared_utils.token_status` logger, with their fields passed as `extra`. Every line carries
@@ -293,20 +319,19 @@ Lines go to the `nui_shared_utils.token_status` logger, with their fields passed
 
 | Message | Level | `action` | When | Fields |
 | --- | --- | --- | --- | --- |
-| `Token revocation: check enabled` | info | `startup` | First check in a process that misses the cache, then hourly, and again after the mode or fail setting changes. Not logged when off. | `mode`, `fail`, `url_host`, `sample_rate` |
+| `Token revocation: check enabled` | info | `startup` | First check in a process that misses the cache, then hourly, and again on the first miss after the mode, the fail setting or the status URL's host changes, a return to earlier settings included. Not logged when off. | `mode`, `fail`, `url_host`, `sample_rate` |
 | `Token revocation: would reject` | warning | `would_reject` | `shadow`, a check `enforce` would refuse | `jti`, `sub`, `user_id`, `aud`, `grant_type`, `validator` (`AWS_LAMBDA_FUNCTION_NAME`), `result`, `reason`, `mode`, `fail` |
 | `Token revocation: rejected` | warning | `rejected` | `enforce`, a refused check | as `would reject` |
 | `Token revocation: status unavailable` | warning | `unavailable` | An `unavailable` result other than the breaker, at most once a minute per process | `result`, `reason`, `detail` (for `machine_token`), `admitted`, `mode`, `fail` |
 | `Token revocation: breaker open, status not checked` | warning | `breaker_open` | A miss skipped by the breaker, at most once a minute per process | `result`, `reason`, `admitted`, `mode`, `fail` |
 | `Token revocation: check` | info | `check` | 1% of checks | `result`, `reason`, `cache.hit` (boolean), `duration_ms`, `mode`, `fail` |
 | `Token revocation: machine token refresh failed, using the current one` | warning | `token_refresh_failed` | A failed refetch while the current token is valid, at most once a minute per process | `detail`, `token_expires_at` |
-| `Token revocation: unrecognised setting, using the default` | warning | `invalid_setting` | Mode or fail setting not recognised, at most once a minute per process | `mode_setting`, `fail_setting` |
-| `Token revocation: mode set without TOKEN_STATUS_URL, check off` | warning | `not_configured` | A mode other than `off` with no URL, at most once a minute per process | `mode_setting` |
+| `Token revocation: unrecognised setting, using the default` | warning | `invalid_setting` | Mode not recognised, or the fail setting not recognised while the mode is `shadow` or `enforce`, at most once a minute per process | `mode_setting`, `fail_setting` |
 
-`reason` on an `unavailable` result is one of `missing_jti`, `breaker_open`, `machine_token`, `deadline`,
-`connection`, `oversized`, `http_<status>`, `malformed` or `unexpected`, plus `not_configured` from a direct
-`check_token_status(jti, exp)` call with no URL set. `detail` on a `machine_token` result is
-`not_configured`, `credentials_secret`, `connection`, `oversized`, `http_<status>`, `malformed` or `unexpected`.
+`reason` on an `unavailable` result is one of `not_configured`, `invalid_url`, `missing_jti`, `breaker_open`,
+`machine_token`, `deadline`, `connection`, `oversized`, `http_<status>`, `malformed` or `unexpected`. `detail` on
+a `machine_token` result is `not_configured`, `invalid_url`, `credentials_secret`, `connection`, `oversized`,
+`http_<status>`, `malformed` or `unexpected`.
 No line carries the client secret, the machine token or the caller's bearer token.
 
 Two settings decide whether these lines arrive with their fields:
@@ -320,13 +345,18 @@ Two settings decide whether these lines arrive with their fields:
 ### Testing a service that uses it
 
 Reset the per-process state between tests and stand in for the issuer by patching `send`, which takes
-`(method, url, headers, body, deadline, max_body)` and returns an `HttpResponse(status, body)`:
+`(method, url, headers, body, deadline, max_body)` and returns an `HttpResponse(status, body)`. The example
+calls the service's own `lambda_handler` (as in [Quick Start](#quick-start)), and `signed_event` is the
+service's own fixture: an API Gateway event whose bearer token is signed with the key the service validates
+against and carries a string `jti`. Without a `jti` the check is `unavailable` (`missing_jti`), which
+`fail=open` admits.
 
 ```python
 import json
 
 import pytest
 
+from my_service.handler import lambda_handler  # the service's handler, which calls require_auth
 from nui_shared_utils import token_status
 from nui_shared_utils.token_status import HttpResponse
 
@@ -354,7 +384,7 @@ def test_revoked_token_is_refused(monkeypatch, signed_event):
 
     monkeypatch.setattr(token_status, "send", issuer)
 
-    response = handler(signed_event, None)
+    response = lambda_handler(signed_event, None)
 
     assert response["statusCode"] == 401
     assert calls[-1] == "https://issuer.example/token-status"

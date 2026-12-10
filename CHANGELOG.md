@@ -11,17 +11,19 @@ that contained them.
 ### Added
 
 - Token status check in `require_auth` (and so `check_auth`): after the signature and expiry check, the
-  validator asks the token issuer whether the token is still active. An `active` answer is cached in the
-  process for at most 30 seconds, so a token revoked at the issuer is refused within 30 seconds plus one call;
-  a `revoked` one is kept until a minute past the token's expiry, and at least a minute. Off unless
-  `TOKEN_STATUS_URL` is set; with it unset `require_auth` behaves as before, with no call, cache or token fetch.
-  `TOKEN_REVOCATION_MODE` (`off`, `shadow`, `enforce`; default `off`) and `TOKEN_REVOCATION_FAIL` (`open`,
-  `closed`; default `open`) decide what is refused. The validator's own client-credentials token comes from
+  validator asks the token issuer whether the token is still active. `TOKEN_REVOCATION_MODE` turns it on
+  (`off`, `shadow`, `enforce`; default `off`, with which `require_auth` behaves as before, with no call, cache
+  or token fetch), and `TOKEN_STATUS_URL` names the issuer's status endpoint. An `active` answer is cached in
+  the process for at most 30 seconds, so while the issuer answers, `enforce` refuses a token revoked there
+  within 30 seconds plus one call, and `shadow` only logs it; a `revoked` answer is kept until a minute past the
+  token's expiry, and at least a minute. `TOKEN_REVOCATION_FAIL` (`open`, `closed`; default `open`) decides a
+  check that gets no answer, the URL unset included. The validator's own client-credentials token comes from
   `TOKEN_STATUS_TOKEN_URL` with `TOKEN_STATUS_CLIENT_ID` and `TOKEN_STATUS_CLIENT_SECRET`, or a Secrets Manager
-  secret named by `TOKEN_STATUS_CREDENTIALS_SECRET`. The whole check ends within 2 seconds, follows no redirects
-  and reads at most 1 KB of the answer; anything but `200 {"active": true|false}` is `unavailable` and caches
-  nothing, and an outcome that says the issuer or the path to it failed pauses calls for 10 seconds. Standard
-  library only. `validate_jwt` is unchanged. See
+  secret named by `TOKEN_STATUS_CREDENTIALS_SECRET`. Both URLs must be `https`, or plain `http` to a loopback
+  host. The whole check ends within 2 seconds, follows no redirects and reads at most 1 KB of the answer;
+  anything but a 200 with a boolean `active` is `unavailable` and caches nothing, and an outcome that says the
+  issuer or the path to it failed pauses calls for 10 seconds. Standard library only. `validate_jwt` is
+  unchanged. See
   [the JWT guide](docs/guides/jwt-authentication.md#token-status-check-revocation).
 
 ## [3.0.1] - 2026-12-02

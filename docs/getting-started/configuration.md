@@ -2,6 +2,8 @@
 
 This guide covers all configuration options for `nui-python-shared-utils`, including environment variables, programmatic configuration, and AWS integration.
 
+**Last Updated**: 2026-12-11
+
 ## Configuration System Overview
 
 The package uses a hierarchical configuration system with the following priority order:
@@ -97,15 +99,16 @@ and [libpq connection parameters](https://www.postgresql.org/docs/current/libpq-
 
 ### Token Status Check
 
-Read by `require_auth` and `check_auth`. With `TOKEN_STATUS_URL` unset the check is off whatever the others
-say. What each does: [the JWT guide](../guides/jwt-authentication.md#configuration).
+Read by `require_auth` and `check_auth`. `TOKEN_REVOCATION_MODE` turns the check on; with it `shadow` or
+`enforce` and `TOKEN_STATUS_URL` unset, every check is unavailable with no call, and `TOKEN_REVOCATION_FAIL`
+decides. What each does: [the JWT guide](../guides/jwt-authentication.md#configuration).
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `TOKEN_STATUS_URL` | The token issuer's status endpoint; unset turns the check off | *(none)* |
-| `TOKEN_REVOCATION_MODE` | `off`, `shadow` (check and log, refuse nothing) or `enforce` | `off` |
-| `TOKEN_REVOCATION_FAIL` | `open` admits a token whose status cannot be checked, `closed` refuses it | `open` |
-| `TOKEN_STATUS_TOKEN_URL` | OAuth token endpoint for this service's client-credentials token | *(none)* |
+| `TOKEN_REVOCATION_MODE` | `off` (no check), `shadow` (check and log, refuse nothing) or `enforce` | `off` |
+| `TOKEN_STATUS_URL` | The token issuer's status endpoint, `https` (plain `http` only to a loopback host) | *(none)* |
+| `TOKEN_REVOCATION_FAIL` | `open` admits a token whose status cannot be checked, the URL unset included; `closed` refuses it | `open` |
+| `TOKEN_STATUS_TOKEN_URL` | OAuth token endpoint for this service's client-credentials token, `https` (plain `http` only to a loopback host) | *(none)* |
 | `TOKEN_STATUS_CLIENT_ID` | OAuth client ID, used with `TOKEN_STATUS_CLIENT_SECRET` when both are set | *(none)* |
 | `TOKEN_STATUS_CLIENT_SECRET` | OAuth client secret | *(none)* |
 | `TOKEN_STATUS_CREDENTIALS_SECRET` | AWS secret name holding `client_id` and `client_secret`, used when the two above are not both set | *(none)* |

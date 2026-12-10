@@ -220,10 +220,13 @@ def require_auth(event: dict, secret_name: Optional[str] = None) -> dict:
 
     Handles both API Gateway v1 (REST) and v2 (HTTP API) event formats.
 
-    After the signature and expiry check, asks the token issuer whether the
-    token is still active when ``TOKEN_STATUS_URL`` is set (see
-    ``nui_shared_utils.token_status``). With ``TOKEN_REVOCATION_MODE=enforce``
-    a token the issuer reports revoked is refused with ``AuthenticationError``.
+    After the signature and expiry check, asks the token issuer at
+    ``TOKEN_STATUS_URL`` whether the token is still active when
+    ``TOKEN_REVOCATION_MODE`` is ``shadow`` or ``enforce`` (see
+    ``nui_shared_utils.token_status``); the URL alone turns nothing on. With
+    ``enforce``, a token the issuer reports revoked is refused with
+    ``AuthenticationError``, and so is one whose status is unavailable when
+    ``TOKEN_REVOCATION_FAIL`` is ``closed``.
 
     Args:
         event: API Gateway Lambda proxy integration event.

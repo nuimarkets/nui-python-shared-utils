@@ -269,23 +269,26 @@ def lambda_handler(event, context):
 #### Token status check (revocation)
 
 A token that passes the signature and expiry check can still have been revoked at the issuer. With
-`TOKEN_STATUS_URL` set, `require_auth` (and so `check_auth`) asks the issuer whether the token is still
-active. An `active` answer is cached in the process for at most 30 seconds, so a revocation takes effect
-within 30 seconds plus one call; a `revoked` one is kept until a minute past the token's expiry, and at least
-a minute. With
-`TOKEN_STATUS_URL` unset nothing changes: no call, no cache, no token fetch.
+`TOKEN_REVOCATION_MODE` set to `shadow` or `enforce`, `require_auth` (and so `check_auth`) asks the issuer at
+`TOKEN_STATUS_URL` whether the token is still active. An `active` answer is cached in the process for at most
+30 seconds, so while the issuer answers, `enforce` refuses a token revoked there within 30 seconds plus one
+call, and `shadow` logs it instead; a `revoked` answer is kept until a minute past the token's expiry, and at
+least a minute. With the mode unset (`off`) nothing changes: no call, no cache, no token fetch. Setting the
+URL alone checks nothing.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TOKEN_STATUS_URL` | unset (check off) | The issuer's status endpoint: `POST {"jti": "..."}`, answering `200 {"active": true\|false}` |
-| `TOKEN_REVOCATION_MODE` | `off` | `off`, `shadow` (check and log, refuse nothing) or `enforce` (refuse with `AuthenticationError`) |
-| `TOKEN_REVOCATION_FAIL` | `open` | When the issuer cannot answer: `open` admits the token, `closed` refuses it |
-| `TOKEN_STATUS_TOKEN_URL` | unset | OAuth token endpoint for this service's own client-credentials token |
+| `TOKEN_REVOCATION_MODE` | `off` | `off` (no check), `shadow` (check and log, refuse nothing) or `enforce` (refuse with `AuthenticationError`) |
+| `TOKEN_STATUS_URL` | unset | The issuer's status endpoint, `https`: `POST {"jti": "..."}`, answering `200 {"active": true\|false}`. Unset with a mode set, every check is unavailable |
+| `TOKEN_REVOCATION_FAIL` | `open` | When the issuer cannot answer, or the URL is unset: `open` admits the token, `closed` refuses it |
+| `TOKEN_STATUS_TOKEN_URL` | unset | OAuth token endpoint (`https`) for this service's own client-credentials token |
 | `TOKEN_STATUS_CLIENT_ID`, `TOKEN_STATUS_CLIENT_SECRET` | unset | The OAuth client, from the environment |
 | `TOKEN_STATUS_CREDENTIALS_SECRET` | unset | Or a Secrets Manager secret holding `client_id` and `client_secret` |
 
-Only `200 {"active": false}` is a revocation. Anything else (an error, a timeout, a redirect, a body over 1 KB)
-is `unavailable` and caches nothing, and when the issuer or the path to it failed, calls pause for 10 seconds.
+Only `200 {"active": false}` is a revocation, and `200 {"active": true}` is an `active` answer. Anything else
+(an error, a timeout, a redirect, a body over 1 KB, a body without a boolean `active`) is `unavailable` and
+caches nothing, and when the issuer or the path to it failed, calls pause for 10 seconds. Plain `http` is
+accepted only to a loopback host.
 The whole check, token fetch included, ends within 2 seconds. Standard library only, no new dependency.
 
 **[→ See JWT authentication guide](docs/guides/jwt-authentication.md)**, including
