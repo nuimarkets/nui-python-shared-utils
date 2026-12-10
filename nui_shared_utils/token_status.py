@@ -167,6 +167,7 @@ class _Entry:
     status: TokenStatus
     expires_at: float
     active_until: float = 0.0
+    active_deadline: float = 0.0  # _monotonic() value; a wall-clock step cannot stretch it
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,11 @@ _tls_context_cache: Any = None
 def _now() -> float:
     """Wall-clock seconds, the clock ``exp`` is on. Deadlines use ``time.monotonic()``."""
     return time.time()
+
+
+def _monotonic() -> float:
+    """Elapsed-time clock for the 30 second ``active`` bound, which a wall-clock step back must not lengthen."""
+    return time.monotonic()
 
 
 def reset_token_status_state() -> None:
@@ -462,8 +468,9 @@ def _resolve(url: str, jti: str, exp: float, deadline: float) -> Tuple[TokenStat
         return TokenStatus.UNAVAILABLE, False, "missing_jti", None
 
     t0 = _now()
+    m0 = _monotonic()
 
-    cached = _cached_status(jti, t0)
+    cached = _cached_status(jti, t0, m0)
     if cached is not None:
         return cached, True, None, None
 
@@ -478,19 +485,26 @@ def _resolve(url: str, jti: str, exp: float, deadline: float) -> Tuple[TokenStat
         return TokenStatus.UNAVAILABLE, False, answer, detail
 
     try:
-        _remember(jti, answer, exp, t0)
+        _remember(jti, answer, exp, t0, m0)
     except Exception:
         pass  # A failed cache write leaves the issuer's answer intact.
     return (TokenStatus.ACTIVE if answer else TokenStatus.REVOKED), False, None, None
 
 
-def _cached_status(jti: str, now: float) -> Optional[TokenStatus]:
+def _live(entry: _Entry, now: float, mono: float) -> bool:
+    """An entry before its expiry; an ``active`` one also within 30 seconds of its check by the monotonic clock."""
+    if entry.expires_at <= now:
+        return False
+    return entry.status is not TokenStatus.ACTIVE or entry.active_deadline > mono
+
+
+def _cached_status(jti: str, now: float, mono: float) -> Optional[TokenStatus]:
     """A cached ``revoked``, or a cached ``active`` whose active_until is still ahead. Anything else is a miss."""
     with _lock:
         entry = _cache.get(jti)
         if entry is None:
             return None
-        if entry.expires_at <= now:
+        if not _live(entry, now, mono):
             del _cache[jti]
             return None
         _cache.move_to_end(jti)
@@ -501,7 +515,7 @@ def _cached_status(jti: str, now: float) -> Optional[TokenStatus]:
     return None
 
 
-def _remember(jti: str, active: bool, exp: float, t0: float) -> None:
+def _remember(jti: str, active: bool, exp: float, t0: float, m0: float) -> None:
     now = _now()
 
     if active:
@@ -512,10 +526,12 @@ def _remember(jti: str, active: bool, exp: float, t0: float) -> None:
         ttl = math.floor(min(t0 + ACTIVE_TTL_SECONDS, exp) - now)
         if ttl <= 0:
             return
-        entry = _Entry(TokenStatus.ACTIVE, now + ttl, t0 + ACTIVE_TTL_SECONDS)
+        # The wall-clock bounds keep the entry inside the token's exp; the monotonic one
+        # keeps it inside 30 seconds of its check whatever the wall clock does.
+        entry = _Entry(TokenStatus.ACTIVE, now + ttl, t0 + ACTIVE_TTL_SECONDS, m0 + ACTIVE_TTL_SECONDS)
         with _lock:
             existing = _cache.get(jti)
-            if existing is not None and existing.expires_at > now:
+            if existing is not None and _live(existing, now, _monotonic()):
                 return  # Set-if-absent: never replace a newer revoked.
             _store(jti, entry)
         return

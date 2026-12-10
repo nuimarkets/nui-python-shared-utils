@@ -65,20 +65,28 @@ def clean_state(monkeypatch):
 
 
 class Clock:
+    """The wall clock (``now``) and the cache's monotonic clock (``mono``); ``advance`` moves both."""
+
     def __init__(self, now: float = 1_800_000_000.0):
         self.now = now
+        self.mono = 1_000.0
 
     def __call__(self) -> float:
         return self.now
 
+    def monotonic(self) -> float:
+        return self.mono
+
     def advance(self, seconds: float) -> None:
         self.now += seconds
+        self.mono += seconds
 
 
 @pytest.fixture
 def clock(monkeypatch):
     fake = Clock()
     monkeypatch.setattr(ts, "_now", fake)
+    monkeypatch.setattr(ts, "_monotonic", fake.monotonic)
     return fake
 
 
@@ -371,12 +379,34 @@ class TestCache:
         assert check(clock).cache_hit is False
 
     def test_an_entry_whose_active_until_passed_is_a_miss(self, issuer, clock):
-        ts._cache[JTI] = ts._Entry(TokenStatus.ACTIVE, expires_at=clock.now + 100, active_until=clock.now - 1)
+        ts._cache[JTI] = ts._Entry(
+            TokenStatus.ACTIVE, expires_at=clock.now + 100, active_until=clock.now - 1, active_deadline=clock.mono + 100
+        )
 
         result = check(clock)
 
         assert result.cache_hit is False
         assert len(issuer.status_calls) == 1
+
+    def test_a_wall_clock_step_back_does_not_lengthen_the_active_bound(self, issuer, clock):
+        check(clock)
+        clock.advance(40)
+        clock.now -= 20  # the wall clock steps back: 20 s after the check by wall time, 40 s by elapsed time
+
+        result = check(clock)
+
+        assert result.cache_hit is False
+        assert len(issuer.status_calls) == 2
+        assert check(clock).cache_hit is True  # the fresh answer is cached
+
+    def test_an_active_entry_past_its_monotonic_bound_does_not_block_a_fresh_one(self, issuer, clock):
+        ts._cache[JTI] = ts._Entry(
+            TokenStatus.ACTIVE, expires_at=clock.now + 100, active_until=clock.now + 100, active_deadline=clock.mono - 1
+        )
+
+        ts._remember(JTI, True, clock.now + 3600, clock.now, clock.mono)
+
+        assert ts._cache[JTI].active_deadline == clock.mono + 30
 
     def test_active_entry_never_outlives_exp(self, issuer, clock):
         check(clock, exp_in=10)
@@ -416,7 +446,7 @@ class TestCache:
     def test_revoked_overwrites_a_live_active(self, issuer, clock):
         def active_meanwhile(call):
             # Another check for the same token stores active while this call is in flight.
-            ts._remember(JTI, True, clock.now + 3600, clock.now)
+            ts._remember(JTI, True, clock.now + 3600, clock.now, clock.mono)
             return answer(False)
 
         issuer.status_queue.append(active_meanwhile)
@@ -430,7 +460,7 @@ class TestCache:
     def test_positive_answer_after_a_revoked_write_leaves_revoked(self, issuer, clock):
         def revoked_meanwhile(call):
             # Another check for the same token writes revoked while this call is in flight.
-            ts._remember(JTI, False, clock.now + 3600, clock.now)
+            ts._remember(JTI, False, clock.now + 3600, clock.now, clock.mono)
             return answer(True)
 
         issuer.status_queue.append(revoked_meanwhile)
