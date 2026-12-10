@@ -1,8 +1,8 @@
 """Tests for the token status check (``nui_shared_utils.token_status``) and its hook in ``require_auth``.
 
-Most tests replace ``token_status.send`` with a fake issuer and the wall clock
-with a fake one. The deadline tests run real local socket servers that never
-accept, stall or drip bytes, and measure wall-clock time.
+Most tests replace ``token_status.send`` with a fake issuer, and the wall clock
+and the cache's monotonic clock with fake ones. The deadline tests run real local
+socket servers that never accept, stall or drip bytes, and measure the elapsed time.
 """
 
 import datetime
@@ -1352,6 +1352,16 @@ class TestLogging:
         (line,) = records(caplog, "Token revocation: would reject")
         assert (line.result, line.reason) == ("unavailable", "http_500")
 
+    def test_a_wall_clock_step_back_does_not_mute_the_startup_line(self, issuer, clock, caplog):
+        message = "Token revocation: check enabled"
+        ts.should_reject_token(claims_for(clock, jti="first"))
+        clock.advance(3601)
+        clock.now -= 7200  # an hour later by elapsed time, an hour earlier by wall time
+
+        ts.should_reject_token(claims_for(clock, jti="second"))
+
+        assert len(records(caplog, message)) == 2
+
     def test_a_wall_clock_step_back_does_not_mute_a_warning(self, issuer, clock, caplog):
         issuer.status_default = HttpResponse(404, b"")  # unavailable, and opens no breaker
         ts.should_reject_token(claims_for(clock, jti="first"))
@@ -2191,7 +2201,7 @@ class TestHttpExchange:
 @pytest.mark.unit
 @pytest.mark.slow
 class TestDeadline:
-    """Every stall ends within the 2 s deadline as unavailable, measured as wall clock."""
+    """Every stall ends within the 2 s deadline as unavailable, measured as elapsed time."""
 
     def assert_ends_at_deadline(self, elapsed: float, result, reason: str, detail: Optional[str] = None):
         assert result.status is TokenStatus.UNAVAILABLE
