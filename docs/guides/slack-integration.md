@@ -268,14 +268,17 @@ in the value still format either way. The top-level `text` of a message is not
 auto-parsed unless you pass `link_names`.
 
 ```python
-from nui_shared_utils import SlackBlockBuilder, escape_mrkdwn
+from nui_shared_utils import escape_mrkdwn
 
-blocks = (
-    SlackBlockBuilder()
-    .add_section("Tender", escape_mrkdwn(tender_name))
-    .add_section(f"<{replay_url}|{escape_mrkdwn(user_email)}>")
-    .build()
-)
+
+def mrkdwn(text):
+    return {"type": "mrkdwn", "text": text, "verbatim": True}
+
+
+blocks = [
+    {"type": "section", "text": mrkdwn(f"*Tender:* {escape_mrkdwn(tender_name)}")},
+    {"type": "section", "text": mrkdwn(f"<{replay_url}|{escape_mrkdwn(user_email)}>")},
+]
 ```
 
 ### Messages with more than 50 blocks
