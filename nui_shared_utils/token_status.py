@@ -671,7 +671,8 @@ def _get_machine_token(deadline: float) -> str:
     try:
         fresh = _fetch_machine_token(budget)
     except _MachineTokenError as e:
-        if current is not None and now < current.expires_at:
+        # The refetch took time: the current token must still be valid now, not when it began.
+        if current is not None and _now() < current.expires_at:
             if _first_in_window("token_refresh_failed", WARNING_LOG_INTERVAL):
                 _log(
                     logging.WARNING,
@@ -746,10 +747,19 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
 
     if not isinstance(token, str) or not _BEARER_TOKEN.fullmatch(token):
         raise _MachineTokenError("malformed")
-    if isinstance(expires_in, bool) or not isinstance(expires_in, (int, float)) or expires_in <= 0:
+    if isinstance(expires_in, bool) or not isinstance(expires_in, (int, float)):
+        raise _MachineTokenError("malformed")
+    # JSON allows NaN, Infinity and integers too large for a float; none is a lifetime.
+    try:
+        lifetime = float(expires_in)
+    except OverflowError:
+        raise _MachineTokenError("malformed") from None
+    if not math.isfinite(lifetime) or lifetime <= 0:
         raise _MachineTokenError("malformed")
 
-    expires_at = _now() + expires_in
+    expires_at = _now() + lifetime
+    if not math.isfinite(expires_at):
+        raise _MachineTokenError("malformed")
     return _MachineToken(token, expires_at - TOKEN_REFRESH_MARGIN_SECONDS, expires_at)
 
 

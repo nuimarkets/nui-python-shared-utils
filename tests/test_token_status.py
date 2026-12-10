@@ -954,6 +954,51 @@ class TestMachineToken:
 
         assert (result.reason, result.detail) == ("machine_token", "http_500")
 
+    def test_a_token_that_expires_during_a_failed_refetch_is_not_used(self, issuer, clock):
+        issuer.token_queue = [token_response("first", expires_in=2 * 86_400)]
+        check(clock, jti="j1")
+        clock.advance(2 * 86_400 - 0.2)  # inside the refresh window, with 0.2 s of validity left
+
+        def fail_after_the_token_expires(call):
+            clock.advance(0.5)
+            return HttpResponse(500, b"")
+
+        issuer.token_queue = [fail_after_the_token_expires]
+        result = check(clock, jti="j2")
+
+        assert (result.reason, result.detail) == ("machine_token", "http_500")
+        assert len(issuer.status_calls) == 1  # j1's only: the expired token was not sent
+
+    @pytest.mark.parametrize(
+        "expires_in",
+        [float("nan"), float("inf"), float("-inf"), 10**400, 0, -5, "3600", None, True],
+        ids=["nan", "inf", "-inf", "huge-int", "zero", "negative", "string", "none", "bool"],
+    )
+    def test_an_unusable_lifetime_is_malformed(self, issuer, clock, expires_in):
+        issuer.token_queue = [token_response("first", expires_in=expires_in)]
+
+        result = check(clock)
+
+        assert (result.reason, result.detail) == ("machine_token", "malformed")
+        assert issuer.status_calls == []
+        assert ts._machine_token is None
+
+    @pytest.mark.parametrize("expires_in", [float("nan"), float("inf"), 10**400], ids=["nan", "inf", "huge-int"])
+    def test_an_unusable_lifetime_on_a_refetch_keeps_the_current_token(self, issuer, clock, expires_in):
+        issuer.token_queue = [
+            token_response("first", expires_in=2 * 86_400),
+            token_response("second", expires_in=expires_in),
+        ]
+        check(clock, jti="j1")
+        clock.advance(86_400 + 10)
+
+        result = check(clock, jti="j2")
+
+        assert result.status is TokenStatus.ACTIVE
+        assert issuer.bearer(1) == "Bearer first"
+        check(clock, jti="j3")
+        assert len(issuer.token_calls) == 3  # the next miss tries the refetch again
+
 
 @pytest.mark.unit
 class TestClientCredentialsSecret:
