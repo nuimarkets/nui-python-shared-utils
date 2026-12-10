@@ -710,6 +710,70 @@ class TestAnswers:
         assert started < token_deadline <= started + ts.DEADLINE_SECONDS + 0.05
 
 
+UNUSABLE_URLS = [
+    "http://issuer.test/status",
+    "http://10.0.0.5/status",
+    "http://localhost.issuer.test/status",
+    "ftp://127.0.0.1/status",
+    "http:///status",
+    "https://issuer.test:99999/status",
+    "issuer.test/status",
+]
+
+
+@pytest.mark.unit
+class TestIssuerUrls:
+    @pytest.mark.parametrize("url", UNUSABLE_URLS)
+    def test_an_unusable_status_url_is_invalid_url_with_no_call(self, monkeypatch, clock, url):
+        monkeypatch.setattr(ts, "send", lambda *a, **k: pytest.fail("no request expected"))
+        configure(monkeypatch, status_url=url)
+
+        result = check(clock)
+
+        assert (result.status, result.reason) == (TokenStatus.UNAVAILABLE, "invalid_url")
+        assert ts._breaker_until == 0.0
+        assert ts._machine_token is None
+
+    @pytest.mark.parametrize("url", UNUSABLE_URLS)
+    def test_an_unusable_token_url_is_a_machine_token_failure_with_no_call(self, issuer, monkeypatch, clock, url):
+        configure(monkeypatch, token_url=url)
+
+        result = check(clock)
+
+        assert (result.status, result.reason, result.detail) == (
+            TokenStatus.UNAVAILABLE,
+            "machine_token",
+            "invalid_url",
+        )
+        assert issuer.token_calls == []
+        assert issuer.status_calls == []
+
+    @pytest.mark.parametrize(
+        "url, usable",
+        [
+            ("https://issuer.test/status", True),
+            ("HTTPS://issuer.test:8443/status", True),
+            ("http://127.0.0.1:8080/status", True),
+            ("http://127.9.9.9/status", True),
+            ("http://localhost/status", True),
+            ("http://[::1]:8080/status", True),
+            ("", False),
+        ]
+        + [(url, False) for url in UNUSABLE_URLS],
+    )
+    def test_https_or_plain_http_to_a_loopback_host(self, url, usable):
+        assert ts._usable_url(url) is usable
+
+    def test_send_refuses_cleartext_to_a_remote_host_before_any_lookup(self, monkeypatch):
+        lookups = []
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: lookups.append(args) or [])
+
+        with pytest.raises(TransportError):
+            ts.send("POST", "http://issuer.test/status", {"Authorization": "Bearer x"}, b"", time.monotonic() + 1, 1024)
+
+        assert lookups == []
+
+
 # ---------------------------------------------------------------------------
 # Machine token
 # ---------------------------------------------------------------------------
@@ -1738,14 +1802,6 @@ class TestHttpExchange:
         assert result.reason == "connection"
         assert elapsed < 1
 
-    @pytest.mark.parametrize("url", ["ftp://127.0.0.1/status", "http:///status", "http://127.0.0.1:99999/status"])
-    def test_an_unusable_url_is_a_connection_failure(self, servers, monkeypatch, url):
-        token_server = servers(respond(TOKEN_REPLY))
-
-        result, _ = run_real(monkeypatch, url, token_server.url("/token"))
-
-        assert result.reason == "connection"
-
     def test_https_round_trip(self, servers, monkeypatch, tmp_path):
         server_ctx, client_ctx = _self_signed_cert(tmp_path)
         monkeypatch.setattr(ts, "_tls_context", lambda: client_ctx)
@@ -1829,7 +1885,7 @@ class TestDeadline:
         started = time.monotonic()
         try:
             response = ts.send(
-                "POST", "http://issuer.test/status", {}, b"", started + ts.DEADLINE_SECONDS, ts.MAX_BODY_BYTES
+                "POST", "http://localhost/status", {}, b"", started + ts.DEADLINE_SECONDS, ts.MAX_BODY_BYTES
             )
         finally:
             for filler in fillers:
@@ -1935,7 +1991,7 @@ class TestDeadline:
 
         monkeypatch.setattr(socket, "getaddrinfo", slow_getaddrinfo)
 
-        result, elapsed = run_real(monkeypatch, "http://issuer.test/status", "http://issuer.test/token")
+        result, elapsed = run_real(monkeypatch, "https://issuer.test/status", "https://issuer.test/token")
 
         self.assert_ends_at_deadline(elapsed, result, "machine_token", "connection")
 

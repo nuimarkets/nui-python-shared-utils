@@ -26,12 +26,14 @@ wall-clock deadline. It is off unless ``TOKEN_REVOCATION_MODE`` is ``shadow`` or
 ``unavailable`` with no call, so ``TOKEN_REVOCATION_FAIL`` decides. It never
 raises.
 
-HTTP is a minimal HTTP/1.1 exchange with ``Connection: close`` over a socket
-(TLS for https), standard library only. The socket timeout is set to the time
+HTTP is a minimal HTTP/1.1 exchange with ``Connection: close`` over a socket,
+standard library only. Both issuer URLs must be ``https``; plain ``http`` is
+accepted only for a loopback host. The socket timeout is set to the time
 left before the deadline ahead of every receive, so a server that stalls or
 drips bytes cannot hold a request past it.
 """
 
+import ipaddress
 import json
 import logging
 import math
@@ -123,7 +125,7 @@ class TokenStatusCheck:
     One check's result plus what the guard logs about it.
 
     ``reason`` says why the status is ``unavailable``: ``not_configured``,
-    ``missing_jti``, ``breaker_open``, ``machine_token``, ``deadline``,
+    ``invalid_url``, ``missing_jti``, ``breaker_open``, ``machine_token``, ``deadline``,
     ``connection``, ``oversized``, ``http_<status>``, ``malformed`` or
     ``unexpected``. ``detail`` narrows ``machine_token`` down (for example
     ``not_configured`` or ``http_401``) and never carries a credential.
@@ -454,6 +456,8 @@ def _check(url: str, jti: str, exp: float) -> TokenStatusCheck:
 def _resolve(url: str, jti: str, exp: float, deadline: float) -> Tuple[TokenStatus, bool, Optional[str], Optional[str]]:
     if not url:
         return TokenStatus.UNAVAILABLE, False, "not_configured", None
+    if not _usable_url(url):
+        return TokenStatus.UNAVAILABLE, False, "invalid_url", None
     if not jti:
         return TokenStatus.UNAVAILABLE, False, "missing_jti", None
 
@@ -699,6 +703,8 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
     token_url = os.environ.get("TOKEN_STATUS_TOKEN_URL", "").strip()
     if not token_url:
         raise _MachineTokenError("not_configured")
+    if not _usable_url(token_url):
+        raise _MachineTokenError("invalid_url")
 
     client_id, client_secret = _client_credentials(deadline)
 
@@ -791,22 +797,19 @@ def send(
 ) -> HttpResponse:
     """
     One HTTP/1.1 request with ``Connection: close`` that ends by ``deadline``
-    (a ``time.monotonic()`` value), DNS included. Follows no redirects.
+    (a ``time.monotonic()`` value), DNS included. Follows no redirects, and
+    sends nothing in cleartext beyond a loopback host (see :func:`_usable_url`).
 
     The body is read only for a 200, up to ``max_body`` bytes. Raises
     :class:`TransportError` or :class:`OversizedResponse`. Tests can patch this
     function to stand in for the issuer.
     """
+    if not _usable_url(url):
+        raise TransportError("unusable URL")
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    try:
-        port = parts.port
-    except ValueError:
-        raise TransportError("invalid port") from None
-    if scheme not in ("http", "https") or not parts.hostname:
-        raise TransportError("unsupported URL")
-    host = parts.hostname
-    port = port or (443 if scheme == "https" else 80)
+    host = parts.hostname or ""
+    port = parts.port or (443 if scheme == "https" else 80)
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
 
     lines = [f"{method} {target} HTTP/1.1", f"Host: {parts.netloc.rpartition('@')[2]}"]
@@ -829,6 +832,35 @@ def send(
         raise TransportError(type(e).__name__) from None
     finally:
         sock.close()
+
+
+def _usable_url(url: str) -> bool:
+    """
+    Whether ``url`` may carry a credential: ``https`` with a host and a valid
+    port, or plain ``http`` to a loopback host (``localhost``, 127.0.0.0/8,
+    ``::1``), where nothing crosses the network. The token request carries the
+    client secret and the status call this process's machine token, so neither
+    goes out in cleartext.
+    """
+    try:
+        parts = urlsplit(url)
+        parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    if not host:
+        return False
+    scheme = parts.scheme.lower()
+    if scheme == "https":
+        return True
+    if scheme != "http":
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _tls_context() -> Any:
