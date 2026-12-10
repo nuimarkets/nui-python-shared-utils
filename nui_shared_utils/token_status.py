@@ -21,7 +21,9 @@ calls :func:`should_reject_token`, which asks the issuer about the token's
 The cache, the breaker and this process's own client-credentials token live in
 the process (one warm Lambda container), with the cache bounded to 10,000
 entries. The whole check, the token fetch included, runs inside a 2 second
-wall-clock deadline. It is off unless ``TOKEN_STATUS_URL`` is set, and it never
+wall-clock deadline. It is off unless ``TOKEN_REVOCATION_MODE`` is ``shadow`` or
+``enforce``; with a mode set and ``TOKEN_STATUS_URL`` unset, every check is
+``unavailable`` with no call, so ``TOKEN_REVOCATION_FAIL`` decides. It never
 raises.
 
 HTTP is a minimal HTTP/1.1 exchange with ``Connection: close`` over a socket
@@ -205,16 +207,18 @@ def should_reject_token(claims: Mapping[str, Any]) -> bool:
     """
     Whether to refuse a token whose signature and expiry are already verified.
 
-    Reads ``TOKEN_STATUS_URL``, ``TOKEN_REVOCATION_MODE`` (``off``, ``shadow``,
-    ``enforce``; default ``off``) and ``TOKEN_REVOCATION_FAIL`` (``open``,
-    ``closed``; default ``open``) on each call.
+    Reads ``TOKEN_REVOCATION_MODE`` (``off``, ``shadow``, ``enforce``; default
+    ``off``), ``TOKEN_REVOCATION_FAIL`` (``open``, ``closed``; default ``open``)
+    and ``TOKEN_STATUS_URL`` on each call. The mode alone turns the check on.
 
-    - URL unset, or mode ``off``: False, with no cache read, no call and no token fetch.
+    - Mode ``off``: False, with no cache read, no call and no token fetch.
     - ``shadow``: checks and logs ``would reject``, returns False.
     - ``enforce``: True for ``revoked``, and for ``unavailable`` when fail is ``closed``.
 
-    An error after the settings are read is an ``unavailable`` result, which the
-    fail setting decides, and a logging error changes nothing. Never raises.
+    With a mode set and ``TOKEN_STATUS_URL`` unset, every check is ``unavailable``
+    (``not_configured``) with no call, so the fail setting decides. An error after
+    the settings are read is an ``unavailable`` result, which the fail setting
+    decides, and a logging error changes nothing. Never raises.
     """
     try:
         return _decide(claims)
@@ -223,23 +227,17 @@ def should_reject_token(claims: Mapping[str, Any]) -> bool:
 
 
 def _decide(claims: Mapping[str, Any]) -> bool:
-    url = os.environ.get("TOKEN_STATUS_URL", "").strip()
     mode, mode_valid = _setting("TOKEN_REVOCATION_MODE", (MODE_OFF, MODE_SHADOW, MODE_ENFORCE), MODE_OFF)
-
-    if not url:
-        if mode != MODE_OFF:
-            _warn_not_configured()
-        return False
-
+    if not mode_valid:
+        _warn_invalid_settings()
     if mode == MODE_OFF:
-        if not mode_valid:
-            _warn_invalid_settings()
         return False
 
     fail, fail_valid = _setting("TOKEN_REVOCATION_FAIL", (FAIL_OPEN, FAIL_CLOSED), FAIL_OPEN)
     if not fail_valid:
         _warn_invalid_settings()
 
+    url = os.environ.get("TOKEN_STATUS_URL", "").strip()
     raw_jti = claims.get("jti")
     jti = raw_jti if isinstance(raw_jti, str) else ""
 
@@ -387,20 +385,6 @@ def _warn_invalid_settings() -> None:
             "action": "invalid_setting",
             "mode_setting": os.environ.get("TOKEN_REVOCATION_MODE"),
             "fail_setting": os.environ.get("TOKEN_REVOCATION_FAIL"),
-        },
-    )
-
-
-def _warn_not_configured() -> None:
-    if not _first_in_window("not_configured", WARNING_LOG_INTERVAL):
-        return
-    _log(
-        logging.WARNING,
-        "Token revocation: mode set without TOKEN_STATUS_URL, check off",
-        {
-            "feature": _FEATURE,
-            "action": "not_configured",
-            "mode_setting": os.environ.get("TOKEN_REVOCATION_MODE"),
         },
     )
 

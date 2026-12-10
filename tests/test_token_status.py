@@ -170,17 +170,20 @@ def records(caplog, message: str) -> list:
 
 @pytest.mark.unit
 class TestOffUnlessConfigured:
-    def test_url_unset_makes_no_call_no_cache_and_no_token_fetch(self, monkeypatch, clock, caplog):
+    @pytest.mark.parametrize("fail, rejected", [("open", False), ("closed", True)])
+    def test_url_unset_is_unavailable_with_no_call_and_fail_decides(self, monkeypatch, clock, fail, rejected):
+        # pytest.fail raises a BaseException, which no handler in the check can swallow.
         def no_call(*args, **kwargs):
-            raise AssertionError("no request expected")
+            pytest.fail("no request expected")
 
         monkeypatch.setattr(ts, "send", no_call)
         monkeypatch.setattr(ts, "get_secret", no_call)
-        configure(monkeypatch, mode="enforce", fail="closed")
+        configure(monkeypatch, mode="enforce", fail=fail)
         monkeypatch.delenv("TOKEN_STATUS_URL")
+        monkeypatch.delenv("TOKEN_STATUS_CLIENT_SECRET")
         monkeypatch.setenv("TOKEN_STATUS_CREDENTIALS_SECRET", "issuer/client")
 
-        assert ts.should_reject_token(claims_for(clock)) is False
+        assert ts.should_reject_token(claims_for(clock)) is rejected
         assert len(ts._cache) == 0
         assert ts._machine_token is None
         assert ts._breaker_until == 0.0
@@ -201,11 +204,10 @@ class TestOffUnlessConfigured:
         clock.advance(61)
         ts.should_reject_token(claims_for(clock))
 
-        lines = records(caplog, "Token revocation: mode set without TOKEN_STATUS_URL, check off")
+        lines = records(caplog, "Token revocation: status unavailable")
         assert len(lines) == 2
         assert lines[0].levelno == logging.WARNING
-        assert lines[0].action == "not_configured"
-        assert lines[0].mode_setting == "enforce"
+        assert (lines[0].action, lines[0].reason, lines[0].admitted) == ("unavailable", "not_configured", True)
 
     @pytest.mark.parametrize("mode", [None, "", "off", "OFF"])
     def test_mode_off_or_unset_makes_no_call(self, issuer, monkeypatch, clock, mode):
@@ -220,9 +222,12 @@ class TestOffUnlessConfigured:
         assert issuer.token_calls == []
         assert len(ts._cache) == 0
 
-    def test_unrecognised_mode_is_off_and_warns(self, issuer, monkeypatch, clock, caplog):
+    @pytest.mark.parametrize("url_set", [True, False], ids=["url-set", "url-unset"])
+    def test_unrecognised_mode_is_off_and_warns(self, issuer, monkeypatch, clock, caplog, url_set):
         caplog.set_level(logging.DEBUG, logger="nui_shared_utils.token_status")
         monkeypatch.setenv("TOKEN_REVOCATION_MODE", "enforcing")
+        if not url_set:
+            monkeypatch.delenv("TOKEN_STATUS_URL")
         issuer.status_default = answer(False)
 
         assert ts.should_reject_token(claims_for(clock)) is False
@@ -1286,11 +1291,26 @@ class TestRequireAuth:
             require_auth(signed_event)
         assert real_clock_issuer.status_calls == []
 
-    def test_url_unset_leaves_require_auth_unchanged(self, signed_event, monkeypatch):
+    def test_mode_unset_leaves_require_auth_unchanged(self, signed_event, monkeypatch):
         monkeypatch.setattr(ts, "send", lambda *a, **k: pytest.fail("no request expected"))
-        monkeypatch.setenv("TOKEN_REVOCATION_MODE", "enforce")
+        configure(monkeypatch, mode=None, fail="closed")
 
         assert require_auth(signed_event)["jti"] == JTI
+
+    def test_url_unset_under_enforce_and_fail_closed_refuses(self, signed_event, monkeypatch):
+        monkeypatch.setattr(ts, "send", lambda *a, **k: pytest.fail("no request expected"))
+        monkeypatch.setenv("TOKEN_REVOCATION_MODE", "enforce")
+        monkeypatch.setenv("TOKEN_REVOCATION_FAIL", "closed")
+
+        with pytest.raises(AuthenticationError, match="did not confirm the token is active"):
+            require_auth(signed_event)
+
+    def test_two_checks_within_30_seconds_make_one_status_call(self, real_clock_issuer, signed_event):
+        # require_auth passes the token's exp through, so the active answer is cached.
+        require_auth(signed_event)
+        require_auth(signed_event)
+
+        assert len(real_clock_issuer.status_calls) == 1
 
 
 # ---------------------------------------------------------------------------
