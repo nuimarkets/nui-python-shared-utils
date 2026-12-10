@@ -184,6 +184,7 @@ _breaker_until = 0.0
 _machine_token: Optional[_MachineToken] = None
 _last_logged: Dict[str, float] = {}
 _tls_context_cache: Any = None
+_flights: Dict[str, "_Flight"] = {}
 
 
 def _now() -> float:
@@ -204,6 +205,7 @@ def reset_token_status_state() -> None:
         _breaker_until = 0.0
         _machine_token = None
         _last_logged.clear()
+        _flights.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -797,7 +799,7 @@ def _client_credentials(deadline: float) -> Tuple[str, str]:
         raise _MachineTokenError("not_configured")
 
     try:
-        secret = _call_before(deadline, lambda: get_secret(secret_name))
+        secret = _call_before(deadline, f"secret:{secret_name}", lambda: get_secret(secret_name))
     except Exception:
         raise _MachineTokenError("credentials_secret") from None
 
@@ -909,34 +911,68 @@ def _set_timeout(sock: socket.socket, deadline: float) -> None:
     sock.settimeout(_remaining(deadline))
 
 
-def _call_before(deadline: float, fn: Callable[[], Any]) -> Any:
+class _Flight:
+    """One call of ``fn`` running on its own thread, which every waiter for its key shares."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.value: Any = None
+        self.error: Optional[BaseException] = None
+
+
+def _call_before(deadline: float, key: str, fn: Callable[[], Any]) -> Any:
     """
     Run ``fn`` on a daemon thread and wait for it until ``deadline``. For calls
     with no timeout of their own (``getaddrinfo``) or a longer one (boto3). A
     call still running at the deadline is left to finish on its thread.
+
+    At most one call per ``key`` runs at a time: a check that finds one running
+    waits for that call's result, within its own deadline, instead of starting
+    another. So while DNS or Secrets Manager stalls, misses that open no
+    breaker (no machine token) add waiters, not threads. The key is free again
+    once the call ends, so the next check after it makes a fresh call.
     """
-    outcome: Dict[str, Any] = {}
-    done = threading.Event()
+    wait = _remaining(deadline)
+    with _lock:
+        flight = _flights.get(key)
+        started = flight is None
+        if flight is None:
+            flight = _Flight()
+            _flights[key] = flight
 
-    def run() -> None:
+    if started:
+
+        def run() -> None:
+            try:
+                flight.value = fn()
+            except Exception as e:
+                flight.error = e
+            finally:
+                with _lock:
+                    if _flights.get(key) is flight:
+                        del _flights[key]
+                flight.done.set()
+
         try:
-            outcome["value"] = fn()
-        except Exception as e:
-            outcome["error"] = e
-        finally:
-            done.set()
+            threading.Thread(target=run, name="token-status", daemon=True).start()
+        except BaseException:
+            with _lock:
+                if _flights.get(key) is flight:
+                    del _flights[key]
+            raise
 
-    threading.Thread(target=run, name="token-status", daemon=True).start()
-    if not done.wait(_remaining(deadline)):
+    if not flight.done.wait(wait):
         raise TransportError("deadline")
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["value"]
+    if flight.error is not None:
+        raise flight.error
+    return flight.value
 
 
 def _connect(host: str, port: int, deadline: float) -> socket.socket:
     try:
-        addresses = _call_before(deadline, lambda: socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        addresses = _call_before(
+            deadline, f"dns:{host}:{port}", lambda: socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        )
     except TransportError:
         raise
     except Exception:

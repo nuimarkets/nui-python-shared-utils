@@ -1100,6 +1100,99 @@ class TestClientCredentialsSecret:
         )
 
 
+@pytest.mark.unit
+class TestOneCallPerKey:
+    """DNS lookups and Secrets Manager reads run on threads; one per key at a time, whatever the misses."""
+
+    @staticmethod
+    def new_threads(before: set) -> list:
+        return [t for t in threading.enumerate() if t.name == "token-status" and t.is_alive() and t not in before]
+
+    def test_a_stalled_secret_read_runs_once_however_many_checks_miss(self, monkeypatch, clock):
+        configure(monkeypatch)
+        monkeypatch.delenv("TOKEN_STATUS_CLIENT_SECRET")
+        monkeypatch.setenv("TOKEN_STATUS_CREDENTIALS_SECRET", "issuer/status-client")
+        monkeypatch.setattr(ts, "DEADLINE_SECONDS", 0.1)
+        monkeypatch.setattr(ts, "send", lambda *a, **k: pytest.fail("no request expected"))
+        release = threading.Event()
+        reads = []
+
+        def stalled(name):
+            reads.append(name)
+            release.wait(10)
+            return {"client_id": "c", "client_secret": "s"}
+
+        monkeypatch.setattr(ts, "get_secret", stalled)
+        before = set(threading.enumerate())
+        try:
+            results = [check(clock, jti=f"j{i}") for i in range(5)]
+            started = self.new_threads(before)
+        finally:
+            release.set()
+
+        assert [(r.reason, r.detail) for r in results] == [("machine_token", "credentials_secret")] * 5
+        assert reads == ["issuer/status-client"]
+        assert len(started) == 1
+
+    def test_a_stalled_lookup_runs_once_however_many_checks_miss(self, monkeypatch, clock):
+        configure(monkeypatch, status_url="https://status.issuer.test/s", token_url="https://token.issuer.test/t")
+        monkeypatch.setattr(ts, "DEADLINE_SECONDS", 0.1)
+        release = threading.Event()
+        lookups = []
+
+        def stalled(host, port, *args, **kwargs):
+            lookups.append(host)
+            release.wait(10)
+            raise socket.gaierror("no answer")
+
+        monkeypatch.setattr(socket, "getaddrinfo", stalled)
+        before = set(threading.enumerate())
+        try:
+            results = [check(clock, jti=f"j{i}") for i in range(5)]
+            started = self.new_threads(before)
+        finally:
+            release.set()
+
+        assert [(r.reason, r.detail) for r in results] == [("machine_token", "connection")] * 5
+        assert lookups == ["token.issuer.test"]
+        assert len(started) == 1
+
+    def test_checks_that_overlap_share_one_secret_read(self, issuer, monkeypatch, clock):
+        monkeypatch.delenv("TOKEN_STATUS_CLIENT_SECRET")
+        monkeypatch.setenv("TOKEN_STATUS_CREDENTIALS_SECRET", "issuer/status-client")
+        reads = []
+
+        def slow(name):
+            reads.append(name)
+            time.sleep(0.3)
+            return {"client_id": "c", "client_secret": "s"}
+
+        monkeypatch.setattr(ts, "get_secret", slow)
+        results: list = []
+        threads = [threading.Thread(target=lambda j=j: results.append(check(clock, jti=j))) for j in ("j1", "j2", "j3")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+
+        assert [r.status for r in results] == [TokenStatus.ACTIVE] * 3
+        assert len(reads) == 1
+
+    def test_a_thread_that_cannot_start_frees_its_key(self, monkeypatch):
+        class NoThreads:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(ts, "threading", SimpleNamespace(Thread=NoThreads, Event=threading.Event))
+        with pytest.raises(RuntimeError):
+            ts._call_before(time.monotonic() + 1, "dns:issuer.test:443", lambda: [])
+
+        assert ts._flights == {}
+
+
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
