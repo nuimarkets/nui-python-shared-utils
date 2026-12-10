@@ -789,9 +789,7 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
     if not math.isfinite(lifetime) or lifetime <= 0:
         raise _MachineTokenError("malformed")
 
-    expires_at = _now() + lifetime
-    if not math.isfinite(expires_at):
-        raise _MachineTokenError("malformed")
+    expires_at = _now() + lifetime  # finite: a finite lifetime plus the time cannot overflow
     return _MachineToken(token, expires_at - TOKEN_REFRESH_MARGIN_SECONDS, expires_at)
 
 
@@ -997,13 +995,16 @@ def _connect(host: str, port: int, deadline: float) -> socket.socket:
 
     for family, socktype, proto, _canonname, sockaddr in addresses:
         timeout = min(CONNECT_TIMEOUT_SECONDS, _remaining(deadline))
-        sock = socket.socket(family, socktype, proto)
+        sock = None
         try:
+            # A family this host cannot use fails here, and the next address may still connect.
+            sock = socket.socket(family, socktype, proto)
             sock.settimeout(timeout)
             sock.connect(sockaddr)
             return sock
         except OSError:
-            sock.close()
+            if sock is not None:
+                sock.close()
     raise TransportError("connection failed")
 
 

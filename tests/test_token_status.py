@@ -2108,6 +2108,27 @@ class TestHttpExchange:
         assert len(status_server.requests) == 2
         assert len(token_server.requests) == 2
 
+    def test_an_address_family_the_host_cannot_use_gives_way_to_the_next(self, servers, monkeypatch):
+        answering = servers(respond(json_reply({"active": True})))
+        real_socket = socket.socket
+        real_getaddrinfo = socket.getaddrinfo
+
+        def no_ipv6(family=socket.AF_INET, type=socket.SOCK_STREAM, proto=0, fileno=None):
+            if family == socket.AF_INET6 and fileno is None:
+                raise OSError(97, "Address family not supported by protocol")
+            return real_socket(family, type, proto, fileno)
+
+        def both_families(host, port, *args, **kwargs):
+            ipv4 = real_getaddrinfo("127.0.0.1", answering.port, *args, **kwargs)[0]
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", answering.port, 0, 0)), ipv4]
+
+        monkeypatch.setattr(socket, "getaddrinfo", both_families)
+        monkeypatch.setattr(socket, "socket", no_ipv6)
+
+        response = ts.send("POST", "http://localhost/status", {}, b"", time.monotonic() + 2, ts.MAX_BODY_BYTES)
+
+        assert response.status == 200
+
     def test_connection_refused(self, servers, monkeypatch):
         token_server = servers(respond(TOKEN_REPLY))
         closed = LocalServer(accept=False)
