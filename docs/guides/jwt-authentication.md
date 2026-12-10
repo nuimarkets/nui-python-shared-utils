@@ -217,7 +217,10 @@ most likely fail the same way:
 
 An outcome in the right-hand column opens nothing, so it recurs on every miss: while this process has no machine
 token and the token endpoint does not answer, each cache miss can spend the whole 2 second deadline, in `shadow`
-as in `enforce`.
+as in `enforce`. A token endpoint that answers slowly can still open the breaker: the status call gets only what
+the token fetch left of the deadline, so a fetch that succeeds near its end leaves the call too little time, and
+that call's timeout is `connection` like any other. The breaker's 10 seconds are elapsed time, so a wall clock
+stepping back cannot lengthen them.
 
 The status decides before the body cap: only a 200's body is read, so an oversized 502 is `http_502` and opens the
 breaker, an oversized 404 is `http_404` and does not, and an oversized 401 is retried like any 401. The rule
@@ -232,7 +235,7 @@ expired, so an `active` answer for it is never cached and each request carrying 
 stays active.
 The cache holds at most 10,000 answers and drops the least recently used first.
 
-The 2 second deadline is wall clock from the start of the check and covers DNS, the machine token (including a
+The 2 second deadline is elapsed time from the start of the check and covers DNS, the machine token (including a
 Secrets Manager read of its client), the status call and its body. Each TCP connection attempt is also capped at
 1 second. The HTTP exchange is a minimal HTTP/1.1 request with `Connection: close` over a socket, TLS for
 `https`, and the socket timeout is set to the time left before every receive, so a server that stalls or drips
@@ -271,9 +274,10 @@ answers 401 as for any other invalid token.
 With the mode `shadow` or `enforce` and `TOKEN_STATUS_URL` unset, every check is `unavailable` (`not_configured`)
 with no call, cache read or token fetch, so `TOKEN_REVOCATION_FAIL` decides: `enforce` with `fail=closed` refuses
 every token, and `fail=open` admits them, with the `unavailable` warning at most once a minute. A status URL
-that is not `https`, or is plain `http` to a host that is not loopback, is `invalid_url` the same way. The 30
-second active TTL, 60 second revoked grace, 10 second breaker, 2 second deadline, 1 second connection timeout
-and 1% sample rate are fixed in this module.
+that is neither `https` nor plain `http` to a loopback host, or has no host or an invalid port, is
+`invalid_url` the same way. The 30 second active TTL, 60 second revoked grace, 10 second breaker, 2 second
+deadline, 1 second connection timeout and 1% sample rate are fixed in this module, and no environment variable
+changes them.
 
 The machine token is fetched on the first check that misses the cache, with a form-encoded
 `grant_type=client_credentials` request, and reused until a day before it expires (from `expires_in`). A

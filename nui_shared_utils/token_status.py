@@ -21,7 +21,7 @@ calls :func:`should_reject_token`, which asks the issuer about the token's
 The cache, the breaker and this process's own client-credentials token live in
 the process (one warm Lambda container), with the cache bounded to 10,000
 entries. The whole check, the token fetch included, runs inside a 2 second
-wall-clock deadline. It is off unless ``TOKEN_REVOCATION_MODE`` is ``shadow`` or
+deadline, measured as elapsed time. It is off unless ``TOKEN_REVOCATION_MODE`` is ``shadow`` or
 ``enforce``; with a mode set and ``TOKEN_STATUS_URL`` unset, every check is
 ``unavailable`` with no call, so ``TOKEN_REVOCATION_FAIL`` decides. It never
 raises.
@@ -63,7 +63,7 @@ BREAKER_SECONDS = 10
 """Seconds cache misses skip the call after the issuer, or the path to it, failed."""
 
 DEADLINE_SECONDS = 2.0
-"""Wall-clock budget for one check: machine token, status call and body."""
+"""Budget for one check, as elapsed time: machine token, status call and body."""
 
 CONNECT_TIMEOUT_SECONDS = 1.0
 """Cap on each TCP connection attempt, inside the deadline."""
