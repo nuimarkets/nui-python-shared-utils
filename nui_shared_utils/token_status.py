@@ -945,7 +945,7 @@ def _call_before(deadline: float, key: str, fn: Callable[[], Any]) -> Any:
     breaker (no machine token) add waiters, not threads. The key is free again
     once the call ends, so the next check after it makes a fresh call.
     """
-    wait = _remaining(deadline)
+    _remaining(deadline)  # past the deadline already: start nothing
     with _lock:
         flight = _flights.get(key)
         started = flight is None
@@ -974,7 +974,8 @@ def _call_before(deadline: float, key: str, fn: Callable[[], Any]) -> Any:
                     del _flights[key]
             raise
 
-    if not flight.done.wait(wait):
+    # The time left now, after the lock and the thread start, never a figure read before them.
+    if not flight.done.wait(_remaining(deadline)):
         raise TransportError("deadline")
     if flight.error is not None:
         raise flight.error

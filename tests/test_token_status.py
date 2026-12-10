@@ -1182,6 +1182,26 @@ class TestOneCallPerKey:
         assert [r.status for r in results] == [TokenStatus.ACTIVE] * 3
         assert len(reads) == 1
 
+    def test_a_slow_thread_start_comes_out_of_the_wait(self, monkeypatch):
+        # Time spent starting the worker is spent from the deadline, not added to it.
+        release = threading.Event()
+
+        class SlowStart(threading.Thread):
+            def start(self):
+                time.sleep(0.6)
+                super().start()
+
+        monkeypatch.setattr(ts, "threading", SimpleNamespace(Thread=SlowStart, Event=threading.Event))
+        started = time.monotonic()
+        try:
+            with pytest.raises(TransportError):
+                ts._call_before(started + 1.0, "dns:issuer.test:443", lambda: release.wait(5))
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+
+        assert elapsed < 1.0 + SLACK
+
     def test_a_thread_that_cannot_start_frees_its_key(self, monkeypatch):
         class NoThreads:
             def __init__(self, *args, **kwargs):
