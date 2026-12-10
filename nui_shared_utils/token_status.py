@@ -185,6 +185,7 @@ _machine_token: Optional[_MachineToken] = None
 _last_logged: Dict[str, float] = {}
 _tls_context_cache: Any = None
 _flights: Dict[str, "_Flight"] = {}
+_announced: Optional[Tuple[Tuple[str, str, Optional[str]], float]] = None
 
 
 def _now() -> float:
@@ -199,11 +200,12 @@ def _monotonic() -> float:
 
 def reset_token_status_state() -> None:
     """Forget every cached answer, the breaker, the machine token and the log windows. For tests."""
-    global _breaker_until, _machine_token
+    global _breaker_until, _machine_token, _announced
     with _lock:
         _cache.clear()
         _breaker_until = 0.0
         _machine_token = None
+        _announced = None
         _last_logged.clear()
         _flights.clear()
 
@@ -363,13 +365,22 @@ def _report(check: TokenStatusCheck, reject: bool, mode: str, fail: str, jti: st
 
 
 def _announce(mode: str, fail: str, url: str) -> None:
-    """The startup line: first check per process that misses the cache, then hourly, and after a settings change."""
-    if not _first_in_window(f"startup:{mode}:{fail}", STARTUP_LOG_INTERVAL):
-        return
+    """
+    The startup line: on the first check per process that misses the cache, then
+    hourly, and on the first miss after the mode, the fail setting or the status
+    URL's host differs from the last line, a return to earlier settings included.
+    """
+    global _announced
     try:
         url_host = urlsplit(url).hostname
     except ValueError:
         url_host = None
+    settings = (mode, fail, url_host)
+    now = _now()
+    with _lock:
+        if _announced is not None and _announced[0] == settings and now - _announced[1] < STARTUP_LOG_INTERVAL:
+            return
+        _announced = (settings, now)
     _log(
         logging.INFO,
         "Token revocation: check enabled",

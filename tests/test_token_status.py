@@ -1227,6 +1227,24 @@ class TestLogging:
         ts.should_reject_token(claims_for(clock, jti="fourth"))
         assert len(records(caplog, message)) == 3
 
+    def test_startup_line_on_a_return_to_earlier_settings_within_the_hour(self, issuer, monkeypatch, clock, caplog):
+        message = "Token revocation: check enabled"
+        for jti, mode in (("first", "enforce"), ("second", "shadow"), ("third", "enforce"), ("fourth", "enforce")):
+            configure(monkeypatch, mode=mode)
+            ts.should_reject_token(claims_for(clock, jti=jti))
+            clock.advance(60)
+
+        assert [line.mode for line in records(caplog, message)] == ["enforce", "shadow", "enforce"]
+
+    def test_startup_line_after_the_status_host_changes(self, issuer, monkeypatch, clock, caplog):
+        message = "Token revocation: check enabled"
+        ts.should_reject_token(claims_for(clock, jti="first"))
+        monkeypatch.setenv("TOKEN_STATUS_URL", "https://other-issuer.test/status")
+        monkeypatch.setattr(ts, "send", lambda *a, **k: HttpResponse(503, b""))
+        ts.should_reject_token(claims_for(clock, jti="second"))
+
+        assert [line.url_host for line in records(caplog, message)] == ["issuer.test", "other-issuer.test"]
+
     def test_startup_line_waits_for_a_miss(self, issuer, clock, caplog):
         ts.should_reject_token(claims_for(clock, jti="first"))
         clock.advance(3600)
