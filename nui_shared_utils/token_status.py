@@ -851,8 +851,10 @@ def send(
     sock = _connect(host, port, deadline)
     try:
         if scheme == "https":
+            # Build the context first: the handshake's timeout must be the time left after it.
+            context = _tls_context()
             _set_timeout(sock, deadline)
-            sock = _tls_context().wrap_socket(sock, server_hostname=host)
+            sock = context.wrap_socket(sock, server_hostname=host)
         _set_timeout(sock, deadline)
         sock.sendall(request)
         return _read_response(_Reader(sock, deadline), max_body)
@@ -1011,13 +1013,17 @@ class _Reader:
         return True
 
     def read_until(self, delimiter: bytes, limit: int) -> bytes:
+        """The bytes before ``delimiter``, refused past ``limit`` of them however the receives split them."""
         while True:
             index = self._buffer.find(delimiter)
             if index != -1:
+                if index > limit:
+                    raise TransportError("line too long")
                 data = bytes(self._buffer[:index])
                 del self._buffer[: index + len(delimiter)]
                 return data
-            if len(self._buffer) > limit:
+            # The buffer may end in the start of the delimiter, which is not part of the line.
+            if len(self._buffer) - (len(delimiter) - 1) > limit:
                 raise TransportError("line too long")
             if not self._fill():
                 raise TransportError("connection closed early")
@@ -1040,12 +1046,20 @@ class _Reader:
 
 
 def _read_response(reader: _Reader, max_body: int) -> HttpResponse:
-    head = reader.read_until(b"\r\n\r\n", MAX_HEADER_BYTES)
-    lines = head.split(b"\r\n")
-    match = _STATUS_LINE.match(lines[0])
-    if match is None:
-        raise TransportError("not an HTTP/1.x response")
-    status = int(match.group(1))
+    # Interim responses (100 Continue, 103 Early Hints) come before the final one and
+    # are skipped; their heads count towards the same cap. A 101 would switch
+    # protocols, which this client never asks for, so it is a final status.
+    budget = MAX_HEADER_BYTES
+    while True:
+        head = reader.read_until(b"\r\n\r\n", budget)
+        lines = head.split(b"\r\n")
+        match = _STATUS_LINE.match(lines[0])
+        if match is None:
+            raise TransportError("not an HTTP/1.x response")
+        status = int(match.group(1))
+        if not (100 <= status < 200) or status == 101:
+            break
+        budget -= len(head) + 4
     if status != 200:
         return HttpResponse(status, b"")
 

@@ -1545,6 +1545,33 @@ class TestRequireAuth:
         assert len(real_clock_issuer.status_calls) == 1
 
 
+class ScriptedSocket:
+    """Hands out the given receives in order, then end of stream."""
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def settimeout(self, timeout):
+        pass
+
+    def recv(self, size):
+        return self.chunks.pop(0) if self.chunks else b""
+
+
+@pytest.mark.unit
+class TestLineLimit:
+    @pytest.mark.parametrize("length, accepted", [(10, True), (11, False)])
+    def test_a_line_limit_holds_however_the_receives_split_it(self, length, accepted):
+        data = b"x" * length + b"\r\n\r\n" + b"rest"
+        for split in range(1, len(data) + 1):
+            reader = ts._Reader(ScriptedSocket([data[:split], data[split:]]), time.monotonic() + 5)
+            if accepted:
+                assert reader.read_until(b"\r\n\r\n", 10) == b"x" * length, split
+            else:
+                with pytest.raises(TransportError):
+                    reader.read_until(b"\r\n\r\n", 10)
+
+
 # ---------------------------------------------------------------------------
 # Real sockets
 # ---------------------------------------------------------------------------
@@ -1780,6 +1807,42 @@ class TestHttpExchange:
         assert (result.status, result.reason) == (TokenStatus.UNAVAILABLE, "http_307")
         time.sleep(0.1)
         assert target.requests == []
+
+    @pytest.mark.parametrize(
+        "interim",
+        [
+            b"HTTP/1.1 100 Continue\r\n\r\n",
+            b"HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n",
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 102 Processing\r\n\r\n",
+        ],
+        ids=["100", "103", "100-then-102"],
+    )
+    def test_interim_responses_before_the_answer_are_skipped(self, servers, monkeypatch, interim):
+        token_server = servers(respond(interim + TOKEN_REPLY))
+        status_server = servers(respond(interim + json_reply({"active": False})))
+
+        result, _ = run_real(monkeypatch, status_server.url("/status"), token_server.url("/token"))
+
+        assert result.status is TokenStatus.REVOKED
+
+    def test_a_101_is_a_final_status(self, servers, monkeypatch):
+        token_server = servers(respond(TOKEN_REPLY))
+        upgrade = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n"
+        status_server = servers(respond(upgrade + json_reply({"active": True})))
+
+        result, _ = run_real(monkeypatch, status_server.url("/status"), token_server.url("/token"))
+
+        assert (result.status, result.reason) == (TokenStatus.UNAVAILABLE, "http_101")
+
+    def test_interim_heads_count_towards_the_header_cap(self, servers, monkeypatch):
+        token_server = servers(respond(TOKEN_REPLY))
+        flood = b"HTTP/1.1 100 Continue\r\n\r\n" * 1000  # 25 KB of interim heads
+        status_server = servers(respond(flood + json_reply({"active": True})))
+
+        result, elapsed = run_real(monkeypatch, status_server.url("/status"), token_server.url("/token"))
+
+        assert (result.status, result.reason) == (TokenStatus.UNAVAILABLE, "connection")
+        assert elapsed < 1
 
     def test_chunked_answer(self, servers, monkeypatch):
         token_server = servers(respond(TOKEN_REPLY))
@@ -2074,6 +2137,22 @@ class TestDeadline:
             return sock
 
         monkeypatch.setattr(ts, "_connect", slow_connect)
+        started = time.monotonic()
+
+        with pytest.raises(TransportError):
+            ts.send("POST", silent_server.url("/", "https"), {}, b"", started + 1.0, ts.MAX_BODY_BYTES)
+
+        assert time.monotonic() - started < 1.0 + 0.2
+
+    def test_the_tls_handshake_timeout_starts_after_the_context_is_built(self, servers, monkeypatch):
+        # Building the default context loads trust data; the handshake gets only what is left after it.
+        silent_server = servers(silent)
+
+        def slow_context():
+            time.sleep(0.6)
+            return ssl.create_default_context()
+
+        monkeypatch.setattr(ts, "_tls_context", slow_context)
         started = time.monotonic()
 
         with pytest.raises(TransportError):
