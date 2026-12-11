@@ -1269,6 +1269,38 @@ class TestOneCallPerKey:
         assert started == []
         assert ts._flights == {}
 
+    def test_a_check_that_joined_a_worker_that_cannot_start_does_not_wait_it_out(self, monkeypatch):
+        real_threading = threading
+        joined: dict = {}
+
+        class FailingStart:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                # A second check joins the flight before this start fails.
+                def join():
+                    started = time.monotonic()
+                    try:
+                        ts._call_before(started + 5, "dns:issuer.test:443", lambda: [])
+                    except TransportError as e:
+                        joined["error"] = e
+                    joined["elapsed"] = time.monotonic() - started
+
+                joiner = real_threading.Thread(target=join)
+                joiner.start()
+                time.sleep(0.2)
+                joined["thread"] = joiner
+                raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(ts, "threading", SimpleNamespace(Thread=FailingStart, Event=threading.Event))
+        with pytest.raises(RuntimeError):
+            ts._call_before(time.monotonic() + 5, "dns:issuer.test:443", lambda: [])
+        joined["thread"].join(6)
+
+        assert isinstance(joined.get("error"), TransportError)
+        assert joined["elapsed"] < 1
+
     def test_a_thread_that_cannot_start_frees_its_key(self, monkeypatch):
         class NoThreads:
             def __init__(self, *args, **kwargs):

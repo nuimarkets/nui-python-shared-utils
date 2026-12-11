@@ -986,6 +986,9 @@ def _call_before(deadline: float, key: str, fn: Callable[[], Any]) -> Any:
             with _lock:
                 if _flights.get(key) is flight:
                     del _flights[key]
+            # A check that joined in the meantime would otherwise wait out its deadline.
+            flight.error = TransportError("worker did not start")
+            flight.done.set()
             raise
 
     # The time left now, after the lock and the thread start, never a figure read before them.
