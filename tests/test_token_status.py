@@ -1556,6 +1556,21 @@ class TestNeverRaises:
         assert ts.should_reject_token(claims) is False
         assert JTI not in ts._cache  # an active answer for an "expired" token is not cached
 
+    def test_a_revoked_answer_for_a_token_with_no_exp_outlives_the_grace(self, issuer, monkeypatch, clock):
+        # validate_jwt accepts a token with no exp, so it can be presented for as long as the
+        # process runs, and its revocation must stand that long, through an issuer outage too.
+        configure(monkeypatch, mode="enforce", fail="open")
+        issuer.status_default = answer(False)
+        claims = claims_for(clock)
+        del claims["exp"]
+        assert ts.should_reject_token(claims) is True
+
+        clock.advance(86_400)
+        issuer.status_default = HttpResponse(503, b"")
+
+        assert ts.should_reject_token(claims) is True
+        assert len(issuer.status_calls) == 1
+
     @pytest.mark.parametrize("exp", [None, "soon", [1]])
     def test_unusable_exp_still_applies_a_revoked_answer(self, issuer, monkeypatch, clock, exp):
         # validate_jwt accepts a token with no exp, so a revocation must still reach one.

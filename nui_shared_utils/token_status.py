@@ -13,7 +13,8 @@ calls :func:`should_reject_token`, which asks the issuer about the token's
   t0 is when the check started, never past the token's ``exp``, and only if no
   entry exists, so a slow positive answer never replaces a newer ``revoked``.
 - 200 ``{"active": false}``: cached as ``revoked``, overwriting, until 60
-  seconds past the token's ``exp``, and at least 60 seconds.
+  seconds past the token's ``exp``, and at least 60 seconds; for a token with
+  no ``exp``, until the cache's bound evicts it.
 - Anything else: ``unavailable``, and nothing is cached. When the outcome says
   the issuer or the path to it failed (see :func:`_issuer_failed`), a 10 second
   breaker makes cache misses skip the call.
@@ -259,7 +260,8 @@ def _decide(claims: Mapping[str, Any]) -> bool:
     # Everything from here to the decision is guarded, so an unexpected error is an
     # `unavailable` result that the fail setting decides, never a silent admit.
     try:
-        check = _check(url, jti, _exp_seconds(claims.get("exp")))
+        raw_exp = claims.get("exp")
+        check = _check(url, jti, None if raw_exp is None else _exp_seconds(raw_exp))
     except Exception:
         check = TokenStatusCheck(TokenStatus.UNAVAILABLE, False, "unexpected", 0.0)
 
@@ -280,9 +282,10 @@ def _decide(claims: Mapping[str, Any]) -> bool:
 
 def _exp_seconds(raw: Any) -> float:
     """
-    The ``exp`` claim as float seconds. A value that is not a number, or is NaN,
-    counts as 0 (already expired), so no ``active`` answer is cached for it. An
-    integer too large for a float is infinity, which ``validate_jwt`` accepts.
+    A present ``exp`` claim as float seconds. A value that is not a number, or is
+    NaN, counts as 0 (already expired), so no ``active`` answer is cached for it.
+    An integer too large for a float is infinity, which ``validate_jwt`` accepts.
+    An absent claim never reaches here: the check passes ``None`` for it.
     """
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return 0.0
@@ -466,7 +469,7 @@ def check_token_status(jti: str, exp: float) -> TokenStatusCheck:
         return TokenStatusCheck(TokenStatus.UNAVAILABLE, False, "unexpected", 0.0)
 
 
-def _check(url: str, jti: str, exp: float) -> TokenStatusCheck:
+def _check(url: str, jti: str, exp: Optional[float]) -> TokenStatusCheck:
     started = time.monotonic()
     try:
         status, cache_hit, reason, detail = _resolve(url, jti, exp, started + DEADLINE_SECONDS)
@@ -475,7 +478,9 @@ def _check(url: str, jti: str, exp: float) -> TokenStatusCheck:
     return TokenStatusCheck(status, cache_hit, reason, (time.monotonic() - started) * 1000.0, detail)
 
 
-def _resolve(url: str, jti: str, exp: float, deadline: float) -> Tuple[TokenStatus, bool, Optional[str], Optional[str]]:
+def _resolve(
+    url: str, jti: str, exp: Optional[float], deadline: float
+) -> Tuple[TokenStatus, bool, Optional[str], Optional[str]]:
     if not url:
         return TokenStatus.UNAVAILABLE, False, "not_configured", None
     if not _usable_url(url):
@@ -531,12 +536,13 @@ def _cached_status(jti: str, now: float, mono: float) -> Optional[TokenStatus]:
     return None
 
 
-def _remember(jti: str, active: bool, exp: float, t0: float, m0: float) -> None:
+def _remember(jti: str, active: bool, exp: Optional[float], t0: float, m0: float) -> None:
+    """``exp`` is ``None`` for a token with no ``exp`` claim, which ``validate_jwt`` accepts."""
     now = _now()
 
     if active:
-        if exp - now <= 0:
-            return
+        if exp is None or exp - now <= 0:
+            return  # A token with no exp counts as expired here, so each check asks the issuer.
         # Both bounds count from t0, so the entry is gone by active_until and
         # the first miss after it can store a fresh answer.
         ttl = math.floor(min(t0 + ACTIVE_TTL_SECONDS, exp) - now)
@@ -552,8 +558,9 @@ def _remember(jti: str, active: bool, exp: float, t0: float, m0: float) -> None:
             _store(jti, entry)
         return
 
-    ttl = max(REVOKED_GRACE_SECONDS, exp + REVOKED_GRACE_SECONDS - now)
-    # A token that never expires keeps its revoked entry until the LRU bound evicts it.
+    # A token that never expires, or has no exp at all, keeps its revoked entry until the
+    # LRU bound evicts it: the revocation must outlive every request that could carry it.
+    ttl = math.inf if exp is None else max(REVOKED_GRACE_SECONDS, exp + REVOKED_GRACE_SECONDS - now)
     expires_at = now + math.ceil(ttl) if math.isfinite(ttl) else math.inf
     with _lock:
         _store(jti, _Entry(TokenStatus.REVOKED, expires_at))
