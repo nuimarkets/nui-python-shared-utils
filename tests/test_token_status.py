@@ -819,6 +819,45 @@ class TestIssuerUrls:
     def test_https_or_plain_http_to_a_loopback_host(self, url, usable):
         assert ts._usable_url(url) is usable
 
+    def test_plain_http_to_localhost_connects_only_to_a_loopback_address(self, servers, monkeypatch):
+        answering = servers(respond(json_reply({"active": True})))
+        real_getaddrinfo = socket.getaddrinfo
+        connected = []
+        real_connect = socket.socket.connect
+
+        def resolves_remote_first(host, port, *args, **kwargs):
+            family, socktype, proto, canonname, _ = real_getaddrinfo("127.0.0.1", answering.port, *args, **kwargs)[0]
+            return [
+                (family, socktype, proto, canonname, ("192.0.2.10", answering.port)),
+                (family, socktype, proto, canonname, ("127.0.0.1", answering.port)),
+            ]
+
+        def recording_connect(sock, address):
+            connected.append(address[0])
+            return real_connect(sock, address)
+
+        monkeypatch.setattr(socket, "getaddrinfo", resolves_remote_first)
+        monkeypatch.setattr(socket.socket, "connect", recording_connect)
+
+        response = ts.send("POST", "http://localhost/status", {}, b"", time.monotonic() + 2, ts.MAX_BODY_BYTES)
+
+        assert response.status == 200
+        assert connected == ["127.0.0.1"]
+
+    def test_plain_http_to_localhost_resolving_only_to_a_remote_address_is_refused(self, monkeypatch):
+        connected = []
+
+        def resolves_remote(host, port, *args, **kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", port))]
+
+        monkeypatch.setattr(socket, "getaddrinfo", resolves_remote)
+        monkeypatch.setattr(socket.socket, "connect", lambda sock, address: connected.append(address))
+
+        with pytest.raises(TransportError):
+            ts.send("POST", "http://localhost/status", {}, b"", time.monotonic() + 2, ts.MAX_BODY_BYTES)
+
+        assert connected == []
+
     def test_send_refuses_cleartext_to_a_remote_host_before_any_lookup(self, monkeypatch):
         lookups = []
         monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: lookups.append(args) or [])
@@ -2351,8 +2390,8 @@ class TestDeadline:
         silent_server = servers(silent)
         real_connect = ts._connect
 
-        def slow_connect(host, port, deadline):
-            sock = real_connect(host, port, deadline)
+        def slow_connect(host, port, deadline, **kwargs):
+            sock = real_connect(host, port, deadline, **kwargs)
             time.sleep(0.8)
             return sock
 

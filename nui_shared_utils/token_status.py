@@ -873,7 +873,9 @@ def send(
     lines += [f"Content-Length: {len(body)}", "Connection: close", "", ""]
     request = "\r\n".join(lines).encode("latin-1") + body
 
-    sock = _connect(host, port, deadline)
+    # Plain http is allowed only to a loopback host, so it connects only to loopback
+    # addresses, whatever a name such as localhost resolves to.
+    sock = _connect(host, port, deadline, loopback_only=scheme == "http")
     try:
         if scheme == "https":
             # Build the context first: the handshake's timeout must be the time left after it.
@@ -910,10 +912,13 @@ def _usable_url(url: str) -> bool:
         return True
     if scheme != "http":
         return False
-    if host == "localhost":
-        return True
+    return host == "localhost" or _is_loopback_address(host)
+
+
+def _is_loopback_address(address: str) -> bool:
+    """Whether ``address`` is a loopback IP literal (127.0.0.0/8 or ``::1``); a scope id is ignored."""
     try:
-        return ipaddress.ip_address(host).is_loopback
+        return ipaddress.ip_address(str(address).split("%", 1)[0]).is_loopback
     except ValueError:
         return False
 
@@ -999,7 +1004,7 @@ def _call_before(deadline: float, key: str, fn: Callable[[], Any]) -> Any:
     return flight.value
 
 
-def _connect(host: str, port: int, deadline: float) -> socket.socket:
+def _connect(host: str, port: int, deadline: float, loopback_only: bool = False) -> socket.socket:
     try:
         addresses = _call_before(
             deadline, f"dns:{host}:{port}", lambda: socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -1010,6 +1015,8 @@ def _connect(host: str, port: int, deadline: float) -> socket.socket:
         raise TransportError("DNS lookup failed") from None
 
     for family, socktype, proto, _canonname, sockaddr in addresses:
+        if loopback_only and not _is_loopback_address(sockaddr[0]):
+            continue
         timeout = min(CONNECT_TIMEOUT_SECONDS, _remaining(deadline))
         sock = None
         try:
