@@ -2502,17 +2502,24 @@ class TestDeadline:
         self.assert_ends_at_deadline(elapsed, result, "machine_token", "connection")
 
     def test_dns_lookup_stalls(self, monkeypatch):
-        real_getaddrinfo = socket.getaddrinfo
+        # A stub resolver that blocks until released, so the worker never reaches real DNS.
+        entered = threading.Event()
+        release = threading.Event()
 
-        def slow_getaddrinfo(*args, **kwargs):
-            time.sleep(4)
-            return real_getaddrinfo(*args, **kwargs)
+        def stalled_getaddrinfo(*args, **kwargs):
+            entered.set()
+            release.wait(10)
+            raise socket.gaierror("released by the test")
 
-        monkeypatch.setattr(socket, "getaddrinfo", slow_getaddrinfo)
+        monkeypatch.setattr(socket, "getaddrinfo", stalled_getaddrinfo)
+        try:
+            result, elapsed = run_real(monkeypatch, "https://issuer.test/status", "https://issuer.test/token")
+        finally:
+            release.set()
 
-        result, elapsed = run_real(monkeypatch, "https://issuer.test/status", "https://issuer.test/token")
-
+        assert entered.is_set()
         self.assert_ends_at_deadline(elapsed, result, "machine_token", "connection")
+        assert elapsed >= ts.DEADLINE_SECONDS - 0.1  # it waited on the lookup, not failed at once
 
     def test_credentials_secret_read_stalls(self, servers, monkeypatch):
         token_server = servers(respond(TOKEN_REPLY))
