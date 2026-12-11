@@ -280,7 +280,7 @@ URL alone checks nothing.
 | --- | --- | --- |
 | `TOKEN_REVOCATION_MODE` | `off` | `off` (no check), `shadow` (check and log, refuse nothing) or `enforce` (refuse with `AuthenticationError`) |
 | `TOKEN_STATUS_URL` | unset | The issuer's status endpoint, `https`: `POST {"jti": "..."}`, answering `200 {"active": true\|false}`. Unset with a mode set, every check is unavailable |
-| `TOKEN_REVOCATION_FAIL` | `open` | When the issuer cannot answer, or the URL is unset: `open` admits the token, `closed` refuses it |
+| `TOKEN_REVOCATION_FAIL` | `open` | When the issuer cannot answer, or the URL is unset: `open` admits the token, `closed` refuses it in `enforce` (in `shadow` it only logs `would reject`) |
 | `TOKEN_STATUS_TOKEN_URL` | unset | OAuth token endpoint (`https`) for this service's own client-credentials token |
 | `TOKEN_STATUS_CLIENT_ID`, `TOKEN_STATUS_CLIENT_SECRET` | unset | The OAuth client, from the environment |
 | `TOKEN_STATUS_CREDENTIALS_SECRET` | unset | Or a Secrets Manager secret holding `client_id` and `client_secret` |

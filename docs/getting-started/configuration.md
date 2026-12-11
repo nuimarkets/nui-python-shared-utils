@@ -107,7 +107,7 @@ decides. What each does: [the JWT guide](../guides/jwt-authentication.md#configu
 |----------|-------------|---------|
 | `TOKEN_REVOCATION_MODE` | `off` (no check), `shadow` (check and log, refuse nothing) or `enforce` | `off` |
 | `TOKEN_STATUS_URL` | The token issuer's status endpoint, `https` (plain `http` only to a loopback host) | *(none)* |
-| `TOKEN_REVOCATION_FAIL` | `open` admits a token whose status cannot be checked, the URL unset included; `closed` refuses it | `open` |
+| `TOKEN_REVOCATION_FAIL` | `open` admits a token whose status cannot be checked, the URL unset included; `closed` refuses it in `enforce` and only logs `would reject` in `shadow` | `open` |
 | `TOKEN_STATUS_TOKEN_URL` | OAuth token endpoint for this service's client-credentials token, `https` (plain `http` only to a loopback host) | *(none)* |
 | `TOKEN_STATUS_CLIENT_ID` | OAuth client ID, used with `TOKEN_STATUS_CLIENT_SECRET` when both are set | *(none)* |
 | `TOKEN_STATUS_CLIENT_SECRET` | OAuth client secret | *(none)* |

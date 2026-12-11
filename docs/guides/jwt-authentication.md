@@ -202,7 +202,7 @@ require_auth(event)
 | Result | Meaning | Cached |
 | --- | --- | --- |
 | `active` | 200 with `"active": true` | Until `t0 + 30` seconds, never past the token's `exp`. The 30 seconds are also measured as elapsed time, so a wall clock stepping back cannot lengthen them. Written only when no live entry exists, so a slow positive answer cannot replace a newer `revoked`. Not written once the token has expired. |
-| `revoked` | 200 with `"active": false`, the only result that is a revocation | Overwrites any entry, for `max(60, exp + 60 - now)` seconds |
+| `revoked` | 200 with `"active": false`, the only result that is a revocation | Overwrites any entry, for `max(60, exp + 60 - now)` seconds; for a token with no `exp`, until the bound below evicts it |
 | `unavailable` | Anything else: a connection failure or timeout, a status other than 200 (redirects included, never followed), a body that is not a JSON object with a boolean `active`, a body over 1 KB, no machine token, a spent deadline, the breaker open, a token with no string `jti`, or a status URL that is unset or unusable | Nothing. An outcome that says the issuer, or the path to it, failed opens the breaker for 10 seconds (below), so cache misses skip the call until it lapses. Cached answers keep being served meanwhile. |
 
 The breaker opens only on an outcome that says the issuer, or the path to it, failed, so that the next miss would
@@ -230,9 +230,9 @@ The cache, the breaker and the machine token live in the process, so each warm L
 Nothing outside the process can delete an entry. A `revoked` one lasts until a minute past the token's expiry,
 and at least a minute, unless the bound below evicts it first or the process ends (in Lambda, a new execution
 environment, as after a deployment or a configuration change); `TOKEN_REVOCATION_MODE=off` stops the cache
-being read. A token with no `exp` counts as already
-expired, so an `active` answer for it is never cached and each request carrying it calls the issuer while it
-stays active.
+being read. A token with no `exp` counts as already expired for an `active` answer, which is never cached for
+it, so each request carrying it calls the issuer while it stays active; a `revoked` answer for it is kept as for
+a token that never expires, so its revocation stands through a later issuer outage.
 The cache holds at most 10,000 answers and drops the least recently used first.
 
 The 2 second deadline is elapsed time from the start of the check and covers DNS, the machine token (including a
@@ -241,7 +241,7 @@ Secrets Manager read of its client), the status call and its body. Each TCP conn
 `https`, and the socket timeout is set to the time left before every receive, so a server that stalls or drips
 bytes cannot hold a request past the deadline. Both URLs must be `https`: the token request carries the client
 secret and the status call the machine token, so plain `http` is accepted only for a loopback host
-(`localhost`, 127.0.0.0/8, `::1`). Interim responses (`100 Continue`, `103 Early Hints`) are skipped, and the
+(`localhost`, 127.0.0.0/8, `::1`), and connects only to a loopback address, whatever the name resolves to. Interim responses (`100 Continue`, `103 Early Hints`) are skipped, and the
 response head, interim heads included, is capped at 16 KB. DNS lookups and the Secrets Manager read run on a
 daemon thread that the check stops waiting for at the deadline; one per host or secret runs at a time, and a
 check that finds one running waits for its result instead of starting another, so a stall adds waiting checks,
@@ -259,7 +259,7 @@ answers 401 as for any other invalid token.
 | --- | --- | --- |
 | `TOKEN_REVOCATION_MODE` | `off` | `off`, `shadow` or `enforce`, case-insensitive. The switch: `off` makes no check. An unrecognised value is `off` and logs a warning. |
 | `TOKEN_STATUS_URL` | unset | The issuer's status endpoint, `https` (plain `http` only to a loopback host). Unset while the mode is `shadow` or `enforce`, every check is `unavailable` with no call. |
-| `TOKEN_REVOCATION_FAIL` | `open` | `open` admits a token whose status is `unavailable`; `closed` refuses it. Read only while the mode is `shadow` or `enforce`; an unrecognised value is then `open` and logs a warning. |
+| `TOKEN_REVOCATION_FAIL` | `open` | `open` admits a token whose status is `unavailable`; `closed` refuses it in `enforce`, and in `shadow` only logs `would reject`. Read only while the mode is `shadow` or `enforce`; an unrecognised value is then `open` and logs a warning. |
 | `TOKEN_STATUS_TOKEN_URL` | unset | OAuth 2 token endpoint for this service's client-credentials grant, `https` (plain `http` only to a loopback host) |
 | `TOKEN_STATUS_CLIENT_ID` | unset | OAuth client ID. Used with `TOKEN_STATUS_CLIENT_SECRET` when both are set. |
 | `TOKEN_STATUS_CLIENT_SECRET` | unset | OAuth client secret |
@@ -280,10 +280,12 @@ deadline, 1 second connection timeout and 1% sample rate are fixed in this modul
 changes them.
 
 The machine token is fetched on the first check that misses the cache, with a form-encoded
-`grant_type=client_credentials` request, and reused until a day before it expires (from `expires_in`). A
-refetch while the current token is still valid gets only half the time left, and if it fails the current one is
-used and a warning is logged, so a stalled token endpoint still leaves time for the status call. A client
-whose tokens live a day or less is therefore refetched on every check that misses the cache. With
+`grant_type=client_credentials` request, and reused until a day before it expires, or until halfway through
+its lifetime when that is under two days (from `expires_in`). A refetch while the current token is still
+valid gets only half the time left, so a stalled token endpoint still leaves time for the status call. If the
+refetch fails, the check falls back to the token stored at that moment, with a warning, but only while it is
+still valid then: a token that expired during the refetch, or that a 401 on another check dropped meanwhile,
+is not used, and the check is `unavailable` (`machine_token`). With
 `TOKEN_STATUS_CREDENTIALS_SECRET`, each fetch reads that secret through `get_secret`, so a new client secret is
 used from the first fetch 300 seconds or more after the last read.
 
