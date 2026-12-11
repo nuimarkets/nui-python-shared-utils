@@ -82,7 +82,7 @@ CACHE_MAX_ENTRIES = 10_000
 """Answers kept per process; the least recently used goes first."""
 
 TOKEN_REFRESH_MARGIN_SECONDS = 86_400
-"""The machine token is refetched this long before it expires."""
+"""The machine token is refetched this long before it expires, or halfway through a shorter lifetime."""
 
 SAMPLE_RATE = 0.01
 """Fraction of checks logged with result, cache hit or miss and latency."""
@@ -691,7 +691,8 @@ def _read_active(body: bytes) -> Optional[bool]:
 def _get_machine_token(deadline: float) -> str:
     """
     This process's token for the status route, fetched lazily and reused until
-    a day before it expires. If a refetch fails while the current token is still
+    a day before it expires, or until halfway through a lifetime under two days,
+    so a short-lived token is still reused. If a refetch fails while the current token is still
     valid, the current one is used, and the refetch gets only half the time left,
     so a stalled token endpoint still leaves time for the status call. The
     fallback is the token stored when the refetch fails, if it is valid then:
@@ -803,7 +804,8 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
         raise _MachineTokenError("malformed")
 
     expires_at = _now() + lifetime  # finite: a finite lifetime plus the time cannot overflow
-    return _MachineToken(token, expires_at - TOKEN_REFRESH_MARGIN_SECONDS, expires_at)
+    margin = min(TOKEN_REFRESH_MARGIN_SECONDS, lifetime / 2)
+    return _MachineToken(token, expires_at - margin, expires_at)
 
 
 def _client_credentials(deadline: float) -> Tuple[str, str]:

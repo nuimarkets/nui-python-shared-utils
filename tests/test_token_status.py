@@ -994,6 +994,19 @@ class TestMachineToken:
         assert len(issuer.token_calls) == 2
         assert issuer.bearer(2) == "Bearer machine-token-1"
 
+    def test_a_short_lived_token_is_reused_for_half_its_lifetime(self, issuer, clock):
+        issuer.token_queue = [token_response("hourly", expires_in=3600)]
+        check(clock, jti="j1")
+        clock.advance(1799)
+        check(clock, jti="j2")
+        assert len(issuer.token_calls) == 1
+        assert issuer.bearer(1) == "Bearer hourly"
+
+        clock.advance(1)
+        check(clock, jti="j3")
+
+        assert len(issuer.token_calls) == 2
+
     def test_failed_refetch_uses_the_still_valid_token_and_warns(self, issuer, clock, caplog):
         caplog.set_level(logging.DEBUG, logger="nui_shared_utils.token_status")
         issuer.token_queue = [token_response("first", expires_in=2 * 86_400), HttpResponse(500, b"")]
