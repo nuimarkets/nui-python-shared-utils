@@ -693,7 +693,9 @@ def _get_machine_token(deadline: float) -> str:
     This process's token for the status route, fetched lazily and reused until
     a day before it expires. If a refetch fails while the current token is still
     valid, the current one is used, and the refetch gets only half the time left,
-    so a stalled token endpoint still leaves time for the status call.
+    so a stalled token endpoint still leaves time for the status call. The
+    fallback is the token stored when the refetch fails, if it is valid then:
+    never one a 401 elsewhere dropped meanwhile.
     """
     global _machine_token
     now = _now()
@@ -710,7 +712,11 @@ def _get_machine_token(deadline: float) -> str:
     try:
         fresh = _fetch_machine_token(budget)
     except _MachineTokenError as e:
-        # The refetch took time: the current token must still be valid now, not when it began.
+        # The refetch took time. Fall back only to the token stored now (the one this check
+        # started with, or one another check stored since; none if a 401 dropped it), and
+        # only while it is valid now, not when the refetch began.
+        with _lock:
+            current = _machine_token
         if current is not None and _now() < current.expires_at:
             if _first_in_window("token_refresh_failed", WARNING_LOG_INTERVAL):
                 _log(

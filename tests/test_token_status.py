@@ -1027,6 +1027,36 @@ class TestMachineToken:
         assert (result.reason, result.detail) == ("machine_token", "http_500")
         assert len(issuer.status_calls) == 1  # j1's only: the expired token was not sent
 
+    def test_a_failed_refetch_does_not_fall_back_to_a_token_a_401_dropped(self, issuer, clock):
+        issuer.token_queue = [token_response("first", expires_in=2 * 86_400)]
+        check(clock, jti="j1")
+        clock.advance(86_400 + 10)
+
+        def refused_elsewhere_then_fail(call):
+            ts._invalidate_machine_token("first")  # another check's status call got a 401 meanwhile
+            return HttpResponse(500, b"")
+
+        issuer.token_queue = [refused_elsewhere_then_fail]
+        result = check(clock, jti="j2")
+
+        assert (result.reason, result.detail) == ("machine_token", "http_500")
+        assert len(issuer.status_calls) == 1  # j1's only: the dropped token was not sent
+
+    def test_a_failed_refetch_falls_back_to_a_token_another_check_stored(self, issuer, clock):
+        issuer.token_queue = [token_response("first", expires_in=2 * 86_400)]
+        check(clock, jti="j1")
+        clock.advance(86_400 + 10)
+
+        def replaced_elsewhere_then_fail(call):
+            ts._machine_token = ts._MachineToken("replacement", clock.now + 86_400, clock.now + 2 * 86_400)
+            return HttpResponse(500, b"")
+
+        issuer.token_queue = [replaced_elsewhere_then_fail]
+        result = check(clock, jti="j2")
+
+        assert result.status is TokenStatus.ACTIVE
+        assert issuer.bearer(1) == "Bearer replacement"
+
     @pytest.mark.parametrize(
         "expires_in",
         [float("nan"), float("inf"), float("-inf"), 10**400, 0, -5, "3600", None, True],
