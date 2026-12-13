@@ -281,7 +281,8 @@ def _warn_if_secret_ignored(
     Log a warning when environment credentials win over a secret the caller named.
 
     ``resolve_secret`` returns the name the store tier of the same path would read;
-    it runs only when a name is in play. That secret counts as named when the caller
+    it runs only when a name is in play, and if it raises, the warning is skipped
+    (logged at debug), so a log-only path never fails credential resolution. That secret counts as named when the caller
     passed ``secret_name`` or when one of ``secret_env_vars`` (the variables that
     path reads) holds it; a name from config or the package default names no choice
     and does not warn. The message carries secret names only, never a credential value.
@@ -294,7 +295,11 @@ def _warn_if_secret_ignored(
     """
     if not secret_name and not any(os.environ.get(var) for var in secret_env_vars):
         return
-    resolved_secret = resolve_secret()
+    try:
+        resolved_secret = resolve_secret()
+    except Exception:
+        log.debug(f"Could not resolve the {prefix} secret name for the ignored-secret warning", exc_info=True)
+        return
     if not resolved_secret:
         return
     if secret_name:

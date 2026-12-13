@@ -142,14 +142,12 @@ class BaseClient(ABC):
 
     def _warn_if_secret_ignored(self, secret_name: Optional[str]) -> None:
         """Warn when env credentials win over the secret the store tier would read, if one was named."""
-
-        def resolve() -> Optional[str]:
-            try:
-                return self._resolve_secret_name(secret_name)
-            except ValueError:
-                return None
-
-        _warn_if_secret_ignored(self.config_key_prefix, secret_name, resolve, self._secret_name_env_vars())
+        _warn_if_secret_ignored(
+            self.config_key_prefix,
+            secret_name,
+            lambda: self._resolve_secret_name(secret_name),
+            self._secret_name_env_vars(),
+        )
 
     def _resolve_secret_name(self, secret_name: Optional[str]) -> str:
         """

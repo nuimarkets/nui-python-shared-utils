@@ -921,6 +921,27 @@ class TestWarnWhenNamedSecretIgnored:
         calls = base_get_secret.call_args_list + helper_get_secret.call_args_list
         assert [c.args[0] for c in calls] == [named]
 
+    def test_unresolvable_secret_name_skips_the_warning_and_keeps_env_credentials(self, monkeypatch, caplog):
+        from nui_shared_utils.db_client import DatabaseClient
+
+        class EnvOnlyClient(DatabaseClient):
+            def _get_default_secret_name(self) -> str:
+                raise NotImplementedError("env only")
+
+        self._set_env(monkeypatch, {"DB_HOST": "env-db", "DB_PASSWORD": "env-db-password"})
+        monkeypatch.setenv("DB_CREDENTIALS_SECRET", "named-by-env")
+        with patch("nui_shared_utils.secrets_helper.get_secret") as get_secret:
+            client = EnvOnlyClient(secret_name="named-secret")
+            with patch("nui_shared_utils.secrets_helper._config_snapshot", side_effect=RuntimeError("no config")):
+                monkeypatch.delenv("DB_CREDENTIALS_SECRET")
+                monkeypatch.setenv("DATABASE_CREDENTIALS_SECRET", "named-by-env")
+                helper = secrets_helper.get_database_credentials()
+
+        get_secret.assert_not_called()
+        assert client.credentials["host"] == "env-db"
+        assert helper["host"] == "env-db"
+        assert self._warnings(caplog) == []
+
     def test_postgresql_client_env_wins_over_secret_name_and_warns(self, monkeypatch, caplog):
         from nui_shared_utils.db_client import PostgreSQLClient
 
