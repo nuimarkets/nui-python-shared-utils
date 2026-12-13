@@ -50,8 +50,7 @@ vendor-neutral; all NUI opinion lives in the adapter
   metrics, for example) or disable logging.
 - **No baked session defaults.** `role` and `timezone` default to `None`, which leaves
   them out of the request. Snowflake then uses the user's `DEFAULT_ROLE`. No `TIMEZONE`
-  is sent. The SQL API documents that it ignores the user and account `TIMEZONE`, and
-  does not document which zone a statement runs in when the request sends none, so a
+  is sent. The SQL API does not document which zone a statement runs in when the request sends none, so a
   caller whose results depend on the session timezone passes `timezone=` at the factory
   call. Unlike the credential fields, neither has an
   environment-variable tier: the adapter does not read `SNOWFLAKE_ROLE`. A service's role

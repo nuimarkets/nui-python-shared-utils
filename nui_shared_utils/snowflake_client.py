@@ -10,8 +10,7 @@ all NUI specifics live here:
   environment-variable and explicit-argument overrides.
 - **No baked session defaults.** ``role`` and ``timezone`` default to ``None``,
   which leaves them out of the request. Snowflake then uses the user's
-  ``DEFAULT_ROLE``. No ``TIMEZONE`` is sent. The SQL API documents that it
-  ignores the user and account ``TIMEZONE``, and does not document which zone a
+  ``DEFAULT_ROLE``. No ``TIMEZONE`` is sent. The SQL API does not document which zone a
   statement runs in when the request sends none, so pass ``timezone=`` whenever
   results depend on the session timezone. (``WEEK_START`` cannot
   be set here: the SQL API only accepts an allow-list of session parameters in a
