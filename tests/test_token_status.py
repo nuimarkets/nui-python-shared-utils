@@ -994,6 +994,28 @@ class TestMachineToken:
         assert len(issuer.token_calls) == 2
         assert issuer.bearer(2) == "Bearer machine-token-1"
 
+    def test_a_wall_clock_step_back_does_not_stretch_the_machine_token(self, issuer, clock):
+        issuer.token_queue = [token_response("hourly", expires_in=3600)]
+        check(clock, jti="j1")
+        clock.advance(3700)
+        clock.now -= 2400  # 3700 s after the grant by elapsed time, 1300 s by wall time
+
+        check(clock, jti="j2")
+
+        assert len(issuer.token_calls) == 2
+        assert issuer.bearer(1) == "Bearer machine-token-1"
+
+    def test_a_failed_refetch_does_not_fall_back_to_a_token_expired_by_elapsed_time(self, issuer, clock):
+        issuer.token_queue = [token_response("hourly", expires_in=3600), HttpResponse(500, b"")]
+        check(clock, jti="j1")
+        clock.advance(3700)
+        clock.now -= 2400  # valid by wall time, expired by elapsed time
+
+        result = check(clock, jti="j2")
+
+        assert (result.reason, result.detail) == ("machine_token", "http_500")
+        assert len(issuer.status_calls) == 1
+
     def test_a_short_lived_token_is_reused_for_half_its_lifetime(self, issuer, clock):
         issuer.token_queue = [token_response("hourly", expires_in=3600)]
         check(clock, jti="j1")

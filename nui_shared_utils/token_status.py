@@ -176,6 +176,18 @@ class _MachineToken:
     value: str = field(repr=False)
     refresh_at: float
     expires_at: float
+    # The same two points on the monotonic clock: the token's lifetime is a duration from
+    # the grant, so a wall-clock step back must not stretch it. Each test uses both clocks.
+    refresh_at_mono: float = math.inf
+    expires_at_mono: float = math.inf
+
+    def due(self, now: float, mono: float) -> bool:
+        """Past its refresh point by either clock."""
+        return now >= self.refresh_at or mono >= self.refresh_at_mono
+
+    def valid(self, now: float, mono: float) -> bool:
+        """Before its expiry by both clocks."""
+        return now < self.expires_at and mono < self.expires_at_mono
 
 
 # Per-process state, shared by every check in a warm container.
@@ -699,15 +711,15 @@ def _get_machine_token(deadline: float) -> str:
     never one a 401 elsewhere dropped meanwhile.
     """
     global _machine_token
-    now = _now()
+    now, mono = _now(), _monotonic()
     with _lock:
         current = _machine_token
 
-    if current is not None and now < current.refresh_at:
+    if current is not None and not current.due(now, mono):
         return current.value
 
     budget = deadline
-    if current is not None and now < current.expires_at:
+    if current is not None and current.valid(now, mono):
         budget = time.monotonic() + (deadline - time.monotonic()) / 2
 
     try:
@@ -718,7 +730,7 @@ def _get_machine_token(deadline: float) -> str:
         # only while it is valid now, not when the refetch began.
         with _lock:
             current = _machine_token
-        if current is not None and _now() < current.expires_at:
+        if current is not None and current.valid(_now(), _monotonic()):
             if _first_in_window("token_refresh_failed", WARNING_LOG_INTERVAL):
                 _log(
                     logging.WARNING,
@@ -803,9 +815,10 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
     if not math.isfinite(lifetime) or lifetime <= 0:
         raise _MachineTokenError("malformed")
 
-    expires_at = _now() + lifetime  # finite: a finite lifetime plus the time cannot overflow
+    now, mono = _now(), _monotonic()
     margin = min(TOKEN_REFRESH_MARGIN_SECONDS, lifetime / 2)
-    return _MachineToken(token, expires_at - margin, expires_at)
+    # Finite: a finite lifetime plus either clock's reading cannot overflow.
+    return _MachineToken(token, now + lifetime - margin, now + lifetime, mono + lifetime - margin, mono + lifetime)
 
 
 def _client_credentials(deadline: float) -> Tuple[str, str]:
