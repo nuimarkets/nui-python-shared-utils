@@ -8,6 +8,21 @@ that contained them.
 
 ## [Unreleased]
 
+### Added
+
+- `escape_mrkdwn(value)` escapes `&`, `<` and `>` in a value placed in Slack `mrkdwn`, so
+  text the caller does not control (an exception message, a request header, a name a
+  customer typed) cannot post `<!channel>`, user or channel references, or links whose
+  label hides their target. It leaves `*`, `_`, `~` and backticks formatting, and in block
+  text Slack still turns a bare `@here` into a mention unless the text object sets
+  `"verbatim": true`; the Slack integration guide covers both. Exported from
+  `nui_shared_utils`, and imports nothing, so it works without timezone data.
+
+### Fixed
+
+- The `powertools_handler` Slack alert escapes the service name, exception type, exception
+  message and function name, so an exception quoting upstream text shows it as typed.
+
 ## [3.0.1] - 2026-12-02
 
 ### Fixed
