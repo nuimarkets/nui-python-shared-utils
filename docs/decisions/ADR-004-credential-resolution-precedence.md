@@ -66,6 +66,10 @@ its `host` argument.
 
 ## Alternatives considered
 
+- **An explicit `secret_name` outranks env credentials.** Rejected: it splits the ladder by
+  caller, so the same client resolves differently depending on how it was constructed, and it
+  does not cover a secret named through the environment (`DB_CREDENTIALS_SECRET`), which is
+  how consumers name one. Env keeps precedence, and a named secret it overrides is logged.
 - **Always call Secrets Manager (first, or unconditionally).** Simplest single code path, and the
   right default for the Lambda runtime taken alone. Rejected: it forces AWS reachability, IAM
   permission, and a network round-trip onto every construction in every runtime, including local
@@ -97,11 +101,10 @@ its `host` argument.
   a stale function variable) would otherwise replace that secret unnoticed. When the env tier wins
   while the `secret_name` argument or a secret-name environment variable that path reads
   (`DB_CREDENTIALS_SECRET`, `ES_CREDENTIALS_SECRET`, `SLACK_CREDENTIALS_SECRET` and their
-  aliases) names the secret its store tier would read, the client or helper logs a warning
-  naming that secret and its source (`_warn_if_secret_ignored` in `secrets_helper.py`). A secret
-  name from config or the package default names no choice and does not warn. Letting an
-  explicit `secret_name` outrank env was considered and not taken: it splits the ladder by caller,
-  and it would not cover a secret named through the environment, the case that occurs in practice.
+  aliases) names the secret its store tier would read, the database, Elasticsearch and Slack
+  clients and helpers log a warning naming that secret and its source (`_warn_if_secret_ignored`
+  in `secrets_helper.py`). A secret name from config or the package default names no choice and
+  does not warn. `get_snowflake_credentials` resolves field by field and does not warn.
 - Secrets Manager stays the zero-config default in the Lambda runtime: moving from local env creds
   to the store needs no code change, only unsetting the env vars.
 - Explicit-over-remote is a deliberate trust choice. A caller passing a `credentials` dict is
