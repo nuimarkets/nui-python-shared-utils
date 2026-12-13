@@ -18,6 +18,15 @@ that contained them.
   `"verbatim": true`; the Slack integration guide covers both. Exported from
   `nui_shared_utils`, and imports nothing, so it works without timezone data.
 
+### Changed
+
+- When env credentials win over a named secret, the database, Elasticsearch and Slack clients
+  and the `get_database_credentials`, `get_elasticsearch_credentials` and
+  `get_slack_credentials` helpers log a warning naming the ignored secret. A secret counts as
+  named when it comes from the `secret_name` argument or a secret-name environment variable
+  such as `DB_CREDENTIALS_SECRET`. Precedence is unchanged: env credentials still win. Unset
+  them to read the secret.
+
 ### Fixed
 
 - The `powertools_handler` Slack alert escapes the service name, exception type, exception

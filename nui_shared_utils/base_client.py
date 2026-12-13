@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any
 from abc import ABC, abstractmethod
 
 from .config import get_config
-from .secrets_helper import get_secret
+from .secrets_helper import _warn_if_secret_ignored, get_secret
 from .utils import resolve_config_value, validate_required_param, handle_client_errors
 
 log = logging.getLogger(__name__)
@@ -36,7 +36,8 @@ class BaseClient(ABC):
         Credential resolution precedence:
         1. Explicit ``credentials`` dict — skip other credential sources
            (an Elasticsearch host key still follows the client's host priority)
-        2. Environment variables (per-client patterns) — skip Secrets Manager
+        2. Environment variables (per-client patterns) — skip Secrets Manager,
+           logging a warning when a secret name was given and is ignored
         3. Secrets Manager (existing behavior) — unchanged
 
         Args:
@@ -124,6 +125,7 @@ class BaseClient(ABC):
         env_credentials = self._resolve_credentials_from_env()
         if env_credentials is not None:
             log.debug("Using credentials from environment variables")
+            _warn_if_secret_ignored(self.config_key_prefix, secret_name)
             return env_credentials
 
         # 3. Secrets Manager

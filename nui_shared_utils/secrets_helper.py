@@ -245,6 +245,51 @@ def _normalise_slack_secret(creds: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# Secret-name environment variables per credential prefix, beyond the
+# {PREFIX}_CREDENTIALS_SECRET and {PREFIX}CREDENTIALS_SECRET forms every client reads.
+_SECRET_NAME_ENV_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "db": ("DATABASE_CREDENTIALS_SECRET",),
+    "es": ("ELASTICSEARCH_CREDENTIALS_SECRET",),
+}
+
+# The environment variables that make each prefix resolve from the environment.
+_ENV_CREDENTIAL_TRIGGERS: Dict[str, str] = {
+    "db": "DB_HOST + DB_PASSWORD",
+    "es": "ES_PASSWORD or ES_PASS",
+    "slack": "SLACK_BOT_TOKEN",
+}
+
+
+def _warn_if_secret_ignored(prefix: str, secret_name: Optional[str]) -> None:
+    """
+    Log a warning when environment credentials win over a secret the caller named.
+
+    A secret is named by the ``secret_name`` argument or by one of the prefix's
+    secret-name environment variables. A config default names nothing, so it never
+    warns. The message carries secret names only, never a credential value.
+
+    Args:
+        prefix: Credential prefix ("db", "es", "slack" or a client's own)
+        secret_name: The secret name the caller passed, if any
+    """
+    named = []
+    if secret_name:
+        named.append(f"secret_name={secret_name!r}")
+    upper = prefix.upper()
+    env_vars = (f"{upper}_CREDENTIALS_SECRET", f"{upper}CREDENTIALS_SECRET", *_SECRET_NAME_ENV_ALIASES.get(prefix, ()))
+    for var in env_vars:
+        value = os.environ.get(var)
+        if value:
+            named.append(f"{var}={value!r}")
+    if not named:
+        return
+    trigger = _ENV_CREDENTIAL_TRIGGERS.get(prefix, "environment variables")
+    log.warning(
+        f"Using {prefix} credentials from the environment ({trigger}) and ignoring the secret named by "
+        f"{', '.join(named)}. Unset the environment credentials to read the secret."
+    )
+
+
 def get_database_credentials(secret_name: Optional[str] = None) -> Dict:
     """
     Get MySQL database credentials with standardized field names.
@@ -256,13 +301,16 @@ def get_database_credentials(secret_name: Optional[str] = None) -> Dict:
 
     Args:
         secret_name: Override default secret name for Secrets Manager lookup.
-            Ignored when credentials are resolved from environment variables.
+            Ignored when credentials are resolved from environment variables,
+            with a warning logged when this argument or a secret-name environment
+            variable names a secret.
 
     Returns:
         Dict with host, port, username, password, database
     """
     env_creds = _db_credentials_from_env("mysql")
     if env_creds is not None:
+        _warn_if_secret_ignored("db", secret_name)
         return env_creds
 
     config = get_config()
@@ -288,13 +336,17 @@ def get_elasticsearch_credentials(secret_name: Optional[str] = None) -> Dict:
 
     Args:
         secret_name: Override default secret name for Secrets Manager lookup.
-            Ignored when credentials are resolved from environment variables.
+            Ignored when credentials are resolved from environment variables,
+            with a warning logged when this argument or a secret-name environment
+            variable names a secret.
 
     Returns:
         Dict with host, username, password
     """
     creds = _es_credentials_from_env()
-    if creds is None:
+    if creds is not None:
+        _warn_if_secret_ignored("es", secret_name)
+    else:
         config = get_config()
         secret = secret_name or os.environ.get("ES_CREDENTIALS_SECRET") or config.es_credentials_secret
         if not secret:
@@ -316,13 +368,16 @@ def get_slack_credentials(secret_name: Optional[str] = None) -> Dict:
 
     Args:
         secret_name: Override default secret name for Secrets Manager lookup.
-            Ignored when credentials are resolved from environment variables.
+            Ignored when credentials are resolved from environment variables,
+            with a warning logged when this argument or a secret-name environment
+            variable names a secret.
 
     Returns:
         Dict with bot_token and optional webhook_url
     """
     env_creds = _slack_credentials_from_env()
     if env_creds is not None:
+        _warn_if_secret_ignored("slack", secret_name)
         return env_creds
 
     config = get_config()
