@@ -1016,6 +1016,30 @@ class TestMachineToken:
         assert (result.reason, result.detail) == ("machine_token", "http_500")
         assert len(issuer.status_calls) == 1
 
+    def test_the_lifetime_counts_from_before_the_token_request(self, issuer, clock):
+        sent = clock.now
+
+        def slow_grant(call):
+            clock.advance(1.5)  # the exchange takes 1.5 s
+            return token_response("slow", expires_in=10)
+
+        issuer.token_queue = [slow_grant]
+        check(clock)
+
+        assert (ts._machine_token.refresh_at, ts._machine_token.expires_at) == (sent + 5, sent + 10)
+        assert ts._machine_token.expires_at_mono == pytest.approx(ts._machine_token.refresh_at_mono + 5)
+
+    def test_a_grant_that_expired_in_transit_is_not_used(self, issuer, clock):
+        def slower_than_the_grant(call):
+            clock.advance(1.5)
+            return token_response("brief", expires_in=1)
+
+        issuer.token_queue = [slower_than_the_grant]
+        result = check(clock)
+
+        assert (result.reason, result.detail) == ("machine_token", "expired")
+        assert issuer.status_calls == []
+
     def test_a_short_lived_token_is_reused_for_half_its_lifetime(self, issuer, clock):
         issuer.token_queue = [token_response("hourly", expires_in=3600)]
         check(clock, jti="j1")

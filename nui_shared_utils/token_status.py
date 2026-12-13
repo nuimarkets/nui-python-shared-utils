@@ -773,6 +773,9 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
         {"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret}
     ).encode("ascii")
 
+    # expires_in counts from when the issuer answered (RFC 6749 5.1), which is no earlier than
+    # this, so the lifetime is counted from before the request and the transit is not added to it.
+    sent, sent_mono = _now(), _monotonic()
     try:
         response = send(
             "POST",
@@ -817,10 +820,14 @@ def _fetch_machine_token(deadline: float) -> _MachineToken:
     if not math.isfinite(lifetime) or lifetime <= 0:
         raise _MachineTokenError("malformed")
 
-    now, mono = _now(), _monotonic()
     margin = min(TOKEN_REFRESH_MARGIN_SECONDS, lifetime / 2)
     # Finite: a finite lifetime plus either clock's reading cannot overflow.
-    return _MachineToken(token, now + lifetime - margin, now + lifetime, mono + lifetime - margin, mono + lifetime)
+    fresh = _MachineToken(
+        token, sent + lifetime - margin, sent + lifetime, sent_mono + lifetime - margin, sent_mono + lifetime
+    )
+    if not fresh.valid(_now(), _monotonic()):
+        raise _MachineTokenError("expired")  # a lifetime shorter than the exchange took
+    return fresh
 
 
 def _client_credentials(deadline: float) -> Tuple[str, str]:
