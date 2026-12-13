@@ -95,10 +95,11 @@ its `host` argument.
   present.
 - Env credentials outrank a secret the caller named, so env values left in place (a local `.env`,
   a stale function variable) would otherwise replace that secret unnoticed. When the env tier wins
-  while the `secret_name` argument or a secret-name environment variable (`DB_CREDENTIALS_SECRET`,
-  `ES_CREDENTIALS_SECRET`, `SLACK_CREDENTIALS_SECRET` and their aliases) names a secret, the
-  client or helper logs a warning naming it (`_warn_if_secret_ignored` in `secrets_helper.py`). A
-  secret name from config or the package default names no choice and does not warn. Letting an
+  while the `secret_name` argument or a secret-name environment variable that path reads
+  (`DB_CREDENTIALS_SECRET`, `ES_CREDENTIALS_SECRET`, `SLACK_CREDENTIALS_SECRET` and their
+  aliases) names the secret its store tier would read, the client or helper logs a warning
+  naming that secret and its source (`_warn_if_secret_ignored` in `secrets_helper.py`). A secret
+  name from config or the package default names no choice and does not warn. Letting an
   explicit `secret_name` outrank env was considered and not taken: it splits the ladder by caller,
   and it would not cover a secret named through the environment, the case that occurs in practice.
 - Secrets Manager stays the zero-config default in the Lambda runtime: moving from local env creds

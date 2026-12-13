@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any
 from abc import ABC, abstractmethod
 
 from .config import get_config
-from .secrets_helper import _warn_if_secret_ignored, get_secret
+from .secrets_helper import _SECRET_NAME_ENV_ALIASES, _warn_if_secret_ignored, get_secret
 from .utils import resolve_config_value, validate_required_param, handle_client_errors
 
 log = logging.getLogger(__name__)
@@ -125,11 +125,28 @@ class BaseClient(ABC):
         env_credentials = self._resolve_credentials_from_env()
         if env_credentials is not None:
             log.debug("Using credentials from environment variables")
-            _warn_if_secret_ignored(self.config_key_prefix, secret_name)
+            self._warn_if_secret_ignored(secret_name)
             return env_credentials
 
         # 3. Secrets Manager
         return self._fetch_credentials_from_sm(secret_name)
+
+    def _secret_name_env_vars(self) -> tuple:
+        """Secret-name environment variables this client reads, in resolution order."""
+        prefix = self.config_key_prefix.upper()
+        return (
+            f"{prefix}_CREDENTIALS_SECRET",
+            f"{prefix}CREDENTIALS_SECRET",
+            *_SECRET_NAME_ENV_ALIASES.get(self.config_key_prefix, ()),
+        )
+
+    def _warn_if_secret_ignored(self, secret_name: Optional[str]) -> None:
+        """Warn when env credentials win over the secret the store tier would read, if one was named."""
+        try:
+            resolved = self._resolve_secret_name(secret_name)
+        except ValueError:
+            return
+        _warn_if_secret_ignored(self.config_key_prefix, secret_name, resolved, self._secret_name_env_vars())
 
     def _resolve_secret_name(self, secret_name: Optional[str]) -> str:
         """

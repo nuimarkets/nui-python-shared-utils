@@ -26,7 +26,7 @@ MySQL defaults; `PostgreSQLClient` applies the PostgreSQL ones on both the env a
 
 When the env tier wins while a secret is named, by the `secret_name` argument or by a
 secret-name variable such as `DB_CREDENTIALS_SECRET`, the client or helper logs a warning naming
-that secret, so leftover env credentials (a local `.env`, a stale function variable) cannot
+the secret it would otherwise read, so leftover env credentials (a local `.env`, a stale function variable) cannot
 silently replace it. A secret name that comes only from `configure(...)` or the package default
 does not warn. To read the named secret, unset the env credentials.
 
