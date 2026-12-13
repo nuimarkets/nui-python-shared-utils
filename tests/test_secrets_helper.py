@@ -776,10 +776,18 @@ class TestWarnWhenNamedSecretIgnored:
             getattr(secrets_helper, helper)()
         get_secret.assert_called_once_with(named)
 
+    PACKAGE_DEFAULT_SECRETS = {
+        "db": "database-credentials",
+        "es": "elasticsearch-credentials",
+        "slack": "slack-credentials",
+    }
+
     @pytest.mark.parametrize("service", SERVICES)
     def test_helper_ignores_a_secret_variable_it_does_not_read(self, service, monkeypatch, caplog):
         helper, env, _, _ = self.SERVICES[service]
-        monkeypatch.setenv(f"{service.upper()}CREDENTIALS_SECRET", "compact-secret")
+        # The compact form holds the very name the helper resolves to (its default), so only the
+        # helper's own variable list, not the value check, keeps the warning from crediting it.
+        monkeypatch.setenv(f"{service.upper()}CREDENTIALS_SECRET", self.PACKAGE_DEFAULT_SECRETS[service])
         self._set_env(monkeypatch, env)
         with patch("nui_shared_utils.secrets_helper.get_secret"):
             getattr(secrets_helper, helper)()
@@ -845,6 +853,38 @@ class TestWarnWhenNamedSecretIgnored:
             secrets_helper.get_database_credentials()
 
         get_secret.assert_called_once_with("late-database-secret")
+
+    # A config-chosen secret with a different name in a variable the config also reads: the
+    # store tier reads the configured name, so the variable named nothing and must not be credited.
+    @pytest.mark.parametrize("path", ["helper", "client"])
+    @pytest.mark.parametrize(
+        "service,config_key,var",
+        [
+            ("db", "db_credentials_secret", "DATABASE_CREDENTIALS_SECRET"),
+            ("es", "es_credentials_secret", "ELASTICSEARCH_CREDENTIALS_SECRET"),
+        ],
+    )
+    def test_config_chosen_secret_is_not_credited_to_a_variable_holding_another_name(
+        self, service, config_key, var, path, monkeypatch, caplog
+    ):
+        from nui_shared_utils.config import configure
+
+        helper, env, _, _ = self.SERVICES[service]
+        monkeypatch.setenv(var, "other-secret")
+        self._set_env(monkeypatch, env)
+        configure(**{config_key: "cfg-secret"})
+        with (
+            patch("nui_shared_utils.base_client.get_secret") as base_get_secret,
+            patch("nui_shared_utils.secrets_helper.get_secret") as helper_get_secret,
+        ):
+            if path == "helper":
+                getattr(secrets_helper, helper)()
+            else:
+                self._build_client(service)
+
+        base_get_secret.assert_not_called()
+        helper_get_secret.assert_not_called()
+        assert self._warnings(caplog) == []
 
     def _build_client(self, service, **kwargs):
         if service == "db":
