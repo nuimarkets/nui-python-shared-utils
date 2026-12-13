@@ -1346,6 +1346,14 @@ class TestOneCallPerKey:
     def test_a_check_that_joined_a_worker_that_cannot_start_does_not_wait_it_out(self, monkeypatch):
         real_threading = threading
         joined: dict = {}
+        waiting = threading.Event()
+
+        class SignallingEvent(threading.Event):
+            """The call's done event; a wait on it means a check has joined the call."""
+
+            def wait(self, timeout=None):
+                waiting.set()
+                return super().wait(timeout)
 
         class FailingStart:
             def __init__(self, *args, **kwargs):
@@ -1363,15 +1371,16 @@ class TestOneCallPerKey:
 
                 joiner = real_threading.Thread(target=join)
                 joiner.start()
-                time.sleep(0.2)
                 joined["thread"] = joiner
+                joined["attached"] = waiting.wait(5)  # fail the start only once the joiner waits on this call
                 raise RuntimeError("can't start new thread")
 
-        monkeypatch.setattr(ts, "threading", SimpleNamespace(Thread=FailingStart, Event=threading.Event))
+        monkeypatch.setattr(ts, "threading", SimpleNamespace(Thread=FailingStart, Event=SignallingEvent))
         with pytest.raises(RuntimeError):
             ts._call_before(time.monotonic() + 5, "dns:issuer.test:443", lambda: [])
         joined["thread"].join(6)
 
+        assert joined["attached"] is True
         assert isinstance(joined.get("error"), TransportError)
         assert joined["elapsed"] < 1
 
