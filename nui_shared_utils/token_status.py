@@ -107,7 +107,9 @@ _MIN_CALL_SECONDS = 0.01
 _FEATURE = "token_revocation"
 _LOGGED_CLAIMS = ("jti", "sub", "user_id", "aud", "grant_type")
 _STATUS_LINE = re.compile(rb"HTTP/1\.[01] ([0-9]{3})(?: |$)")
-_CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
+# One or more hex digits (RFC 9112 7.1), zero padding included; the size line's own cap bounds the length,
+# and the decoded size is checked against the body cap.
+_CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]+")
 # RFC 6750 b64token: nothing that could end a header line.
 _BEARER_TOKEN = re.compile(r"[A-Za-z0-9\-._~+/]+=*")
 

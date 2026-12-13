@@ -2137,6 +2137,18 @@ class TestHttpExchange:
 
         assert result.status is TokenStatus.ACTIVE
 
+    @pytest.mark.parametrize("size", [b"000000011", b"0" * 900 + b"11"], ids=["nine-digits", "long-zero-padding"])
+    def test_a_zero_padded_chunk_size_is_read(self, servers, monkeypatch, size):
+        token_server = servers(respond(TOKEN_REPLY))
+        chunked = (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + size + b'\r\n{"active": false}\r\n0\r\n\r\n'
+        )
+        status_server = servers(respond(chunked))
+
+        result, _ = run_real(monkeypatch, status_server.url("/status"), token_server.url("/token"))
+
+        assert result.status is TokenStatus.REVOKED
+
     def test_chunked_answer_with_trailers(self, servers, monkeypatch):
         token_server = servers(respond(TOKEN_REPLY))
         chunked = (
