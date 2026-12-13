@@ -807,15 +807,25 @@ class TestWarnWhenNamedSecretIgnored:
         assert self._warnings(caplog) == []
 
     @pytest.mark.parametrize("named", [False, True])
-    # The Elasticsearch helper reads the config for its host on every path, so only these two start lazy.
-    @pytest.mark.parametrize("service", ["db", "slack"])
-    def test_env_only_helper_call_leaves_the_global_config_uncreated(self, service, named, monkeypatch, caplog):
+    # The Elasticsearch helper reads the config for its host unless a host variable is set.
+    @pytest.mark.parametrize(
+        "service,extra_env",
+        [
+            ("db", {}),
+            ("slack", {}),
+            ("es", {"ES_HOST": "env-es:9200"}),
+            ("es", {"ELASTICSEARCH_HOST": "env-es:9200"}),
+        ],
+    )
+    def test_env_only_helper_call_leaves_the_global_config_uncreated(
+        self, service, extra_env, named, monkeypatch, caplog
+    ):
         from nui_shared_utils import config as config_module
 
         helper, env, secret_vars, _ = self.SERVICES[service]
         if named:
             monkeypatch.setenv(secret_vars[-1], "named-by-env")
-        self._set_env(monkeypatch, env)
+        self._set_env(monkeypatch, {**env, **extra_env})
         with patch("nui_shared_utils.secrets_helper.get_secret"):
             getattr(secrets_helper, helper)()
 
