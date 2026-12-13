@@ -806,6 +806,36 @@ class TestWarnWhenNamedSecretIgnored:
         get_secret.assert_not_called()
         assert self._warnings(caplog) == []
 
+    @pytest.mark.parametrize("named", [False, True])
+    # The Elasticsearch helper reads the config for its host on every path, so only these two start lazy.
+    @pytest.mark.parametrize("service", ["db", "slack"])
+    def test_env_only_helper_call_leaves_the_global_config_uncreated(self, service, named, monkeypatch, caplog):
+        from nui_shared_utils import config as config_module
+
+        helper, env, secret_vars, _ = self.SERVICES[service]
+        if named:
+            monkeypatch.setenv(secret_vars[-1], "named-by-env")
+        self._set_env(monkeypatch, env)
+        with patch("nui_shared_utils.secrets_helper.get_secret"):
+            getattr(secrets_helper, helper)()
+
+        assert config_module._default_config is None
+        assert len(self._warnings(caplog)) == (1 if named else 0)
+
+    def test_env_only_slack_call_does_not_pin_a_later_database_secret(self, monkeypatch):
+        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-env")
+        with patch("nui_shared_utils.secrets_helper.get_secret"):
+            secrets_helper.get_slack_credentials()
+
+        monkeypatch.setenv("DATABASE_CREDENTIALS_SECRET", "late-database-secret")
+        with patch(
+            "nui_shared_utils.secrets_helper.get_secret",
+            return_value={"host": "h", "username": "u", "password": "p"},
+        ) as get_secret:
+            secrets_helper.get_database_credentials()
+
+        get_secret.assert_called_once_with("late-database-secret")
+
     def _build_client(self, service, **kwargs):
         if service == "db":
             from nui_shared_utils.db_client import DatabaseClient

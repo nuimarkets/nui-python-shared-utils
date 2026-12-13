@@ -9,9 +9,10 @@ import logging
 import math
 import time
 from urllib.parse import urlparse
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
-from .config import get_config
+from . import config as _config_module
+from .config import Config, get_config
 
 log = logging.getLogger(__name__)
 
@@ -261,27 +262,39 @@ _ENV_CREDENTIAL_TRIGGERS: Dict[str, str] = {
 }
 
 
+def _config_snapshot() -> Config:
+    """
+    The global config if one exists, else a throwaway one built from the current
+    environment, which is what get_config() would create now. Never installs it, so
+    an env-only credential call leaves the global config uncreated, as before.
+    """
+    return _config_module._default_config or Config()
+
+
 def _warn_if_secret_ignored(
     prefix: str,
     secret_name: Optional[str],
-    resolved_secret: Optional[str],
+    resolve_secret: Callable[[], Optional[str]],
     secret_env_vars: Sequence[str],
 ) -> None:
     """
     Log a warning when environment credentials win over a secret the caller named.
 
-    ``resolved_secret`` is the name the store tier of the same path would read. It
-    counts as named when the caller passed ``secret_name`` or when one of
-    ``secret_env_vars`` (the variables that path reads) holds it; a name from config
-    or the package default names no choice and does not warn. The message carries
-    secret names only, never a credential value.
+    ``resolve_secret`` returns the name the store tier of the same path would read;
+    it runs only when a name is in play. That secret counts as named when the caller
+    passed ``secret_name`` or when one of ``secret_env_vars`` (the variables that
+    path reads) holds it; a name from config or the package default names no choice
+    and does not warn. The message carries secret names only, never a credential value.
 
     Args:
         prefix: Credential prefix ("db", "es", "slack" or a client's own)
         secret_name: The secret name the caller passed, if any
-        resolved_secret: The secret the store tier would read, if any
+        resolve_secret: Returns the secret the store tier would read, if any
         secret_env_vars: Secret-name variables the calling path reads
     """
+    if not secret_name and not any(os.environ.get(var) for var in secret_env_vars):
+        return
+    resolved_secret = resolve_secret()
     if not resolved_secret:
         return
     if secret_name:
@@ -315,13 +328,18 @@ def get_database_credentials(secret_name: Optional[str] = None) -> Dict:
     Returns:
         Dict with host, port, username, password, database
     """
-    config = get_config()
-    secret = secret_name or os.environ.get("DB_CREDENTIALS_SECRET") or config.db_credentials_secret
     env_creds = _db_credentials_from_env("mysql")
     if env_creds is not None:
-        _warn_if_secret_ignored("db", secret_name, secret, _SECRET_NAME_ENV_ALIASES["db"])
+        _warn_if_secret_ignored(
+            "db",
+            secret_name,
+            lambda: secret_name or os.environ.get("DB_CREDENTIALS_SECRET") or _config_snapshot().db_credentials_secret,
+            _SECRET_NAME_ENV_ALIASES["db"],
+        )
         return env_creds
 
+    config = get_config()
+    secret = secret_name or os.environ.get("DB_CREDENTIALS_SECRET") or config.db_credentials_secret
     if not secret:
         raise ValueError("No database secret name provided")
 
@@ -350,12 +368,17 @@ def get_elasticsearch_credentials(secret_name: Optional[str] = None) -> Dict:
     Returns:
         Dict with host, username, password
     """
-    config = get_config()
-    secret = secret_name or os.environ.get("ES_CREDENTIALS_SECRET") or config.es_credentials_secret
     creds = _es_credentials_from_env()
     if creds is not None:
-        _warn_if_secret_ignored("es", secret_name, secret, _SECRET_NAME_ENV_ALIASES["es"])
+        _warn_if_secret_ignored(
+            "es",
+            secret_name,
+            lambda: secret_name or os.environ.get("ES_CREDENTIALS_SECRET") or _config_snapshot().es_credentials_secret,
+            _SECRET_NAME_ENV_ALIASES["es"],
+        )
     else:
+        config = get_config()
+        secret = secret_name or os.environ.get("ES_CREDENTIALS_SECRET") or config.es_credentials_secret
         if not secret:
             raise ValueError("No Elasticsearch secret name provided")
         creds = _normalise_es_secret(get_secret(secret))
@@ -382,13 +405,20 @@ def get_slack_credentials(secret_name: Optional[str] = None) -> Dict:
     Returns:
         Dict with bot_token and optional webhook_url
     """
-    config = get_config()
-    secret = secret_name or os.environ.get("SLACK_CREDENTIALS_SECRET") or config.slack_credentials_secret
     env_creds = _slack_credentials_from_env()
     if env_creds is not None:
-        _warn_if_secret_ignored("slack", secret_name, secret, _SECRET_NAME_ENV_ALIASES["slack"])
+        _warn_if_secret_ignored(
+            "slack",
+            secret_name,
+            lambda: secret_name
+            or os.environ.get("SLACK_CREDENTIALS_SECRET")
+            or _config_snapshot().slack_credentials_secret,
+            _SECRET_NAME_ENV_ALIASES["slack"],
+        )
         return env_creds
 
+    config = get_config()
+    secret = secret_name or os.environ.get("SLACK_CREDENTIALS_SECRET") or config.slack_credentials_secret
     if not secret:
         raise ValueError("No Slack secret name provided")
 
