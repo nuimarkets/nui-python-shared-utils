@@ -231,9 +231,9 @@ Nothing outside the process can delete an entry. A `revoked` one lasts until a m
 and at least a minute, unless the bound below evicts it first or the process ends (in Lambda, a new execution
 environment, as after a deployment or a configuration change); `TOKEN_REVOCATION_MODE=off` stops the cache
 being read. A token with no `exp` counts as already expired for an `active` answer, which is never cached for
-it, so every check of it is a cache miss and calls the issuer whenever a miss would (not while the breaker is
-open); a `revoked` answer for it is kept as for a token that never expires, so its revocation stands through a
-later issuer outage.
+it; a `revoked` answer for it is kept as for a token that never expires, so its revocation stands through a
+later issuer outage. Until it has a cached `revoked` answer, then, every check of such a token is a cache miss
+and calls the issuer whenever a miss would (not while the breaker is open).
 The cache holds at most 10,000 answers and drops the least recently used first.
 
 The 2 second deadline is elapsed time from the start of the check and covers DNS, the machine token (including a
@@ -243,7 +243,7 @@ Secrets Manager read of its client), the status call and its body. Each TCP conn
 bytes cannot hold a request past the deadline. Both URLs must be `https`: the token request carries the client
 secret and the status call the machine token, so plain `http` is accepted only for a loopback host
 (`localhost`, 127.0.0.0/8, `::1`), and connects only to a loopback address, whatever the name resolves to. Interim responses (`100 Continue`, `103 Early Hints`) are skipped, and the
-response head, interim heads included, is capped at 16 KB. DNS lookups and the Secrets Manager read run on a
+response head, interim heads included, is capped at 16 KB. DNS lookups, the Secrets Manager read and the first TLS context build run on a
 daemon thread that the check stops waiting for at the deadline; one per host or secret runs at a time, and a
 check that finds one running waits for its result instead of starting another, so a stall adds waiting checks,
 not threads. The status body is read up to 1 KB and the token endpoint's up to 16 KB, since an RS256 access
@@ -282,7 +282,8 @@ changes them.
 
 The machine token is fetched on the first check that misses the cache, with a form-encoded
 `grant_type=client_credentials` request, and reused until a day before it expires, or until halfway through
-its lifetime when that is under two days (from `expires_in`); both points are measured as elapsed time as well,
+its lifetime when that is under two days. Both points count from when the request went out, since `expires_in`
+counts from the issuer's answer, and both are measured as elapsed time as well,
 so a wall clock stepping back cannot stretch them. A refetch while the current token is still valid gets only
 half the time left, so a stalled token endpoint still leaves time for the status call. If the refetch fails, the
 check falls back, with a warning, to whatever token is stored at that moment, while it is still valid: the one
@@ -319,7 +320,7 @@ And a token endpoint that:
   `grant_type=client_credentials`, `client_id` and `client_secret`, with no `scope` and no Basic authentication;
 - answers `200` with a JSON object whose `access_token` is an RFC 6750 b64token and whose `expires_in` is a
   finite, positive number of seconds. Anything else is `machine_token` with detail `malformed`, or
-  `http_<status>` for a status other than 200.
+  `http_<status>` for a status other than 200, and a lifetime shorter than the exchange took is `expired`.
 
 ### Logging
 
@@ -340,7 +341,7 @@ Lines go to the `nui_shared_utils.token_status` logger, with their fields passed
 `reason` on an `unavailable` result is one of `not_configured`, `invalid_url`, `missing_jti`, `breaker_open`,
 `machine_token`, `deadline`, `connection`, `oversized`, `http_<status>`, `malformed` or `unexpected`. `detail` on
 a `machine_token` result is `not_configured`, `invalid_url`, `credentials_secret`, `connection`, `oversized`,
-`http_<status>`, `malformed` or `unexpected`.
+`http_<status>`, `malformed`, `expired` or `unexpected`.
 No line carries the client secret, the machine token or the caller's bearer token.
 
 Two settings decide whether these lines arrive with their fields:
