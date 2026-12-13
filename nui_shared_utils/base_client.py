@@ -8,7 +8,8 @@ from typing import Optional, Dict, Any
 from abc import ABC, abstractmethod
 
 from .config import get_config
-from .secrets_helper import _SECRET_NAME_ENV_ALIASES, _warn_if_secret_ignored, get_secret
+from .secrets_helper import _SECRET_NAME_ENV_ALIASES, get_secret
+from .secrets_helper import _warn_if_secret_ignored as _log_ignored_secret
 from .utils import resolve_config_value, validate_required_param, handle_client_errors
 
 log = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ class BaseClient(ABC):
 
     def _warn_if_secret_ignored(self, secret_name: Optional[str]) -> None:
         """Warn when env credentials win over the secret the store tier would read, if one was named."""
-        _warn_if_secret_ignored(
+        _log_ignored_secret(
             self.config_key_prefix,
             secret_name,
             lambda: self._resolve_secret_name(secret_name),
