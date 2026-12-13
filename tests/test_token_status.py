@@ -1317,13 +1317,24 @@ class TestOneCallPerKey:
         monkeypatch.delenv("TOKEN_STATUS_CLIENT_SECRET")
         monkeypatch.setenv("TOKEN_STATUS_CREDENTIALS_SECRET", "issuer/status-client")
         reads = []
+        attached = threading.Semaphore(0)
+        held: dict = {}
 
-        def slow(name):
+        class CountingEvent(threading.Event):
+            """The call's done event; each wait on it is a check attached to the call."""
+
+            def wait(self, timeout=None):
+                attached.release()
+                return super().wait(timeout)
+
+        def held_read(name):
             reads.append(name)
-            time.sleep(0.3)
+            # Answer only once all three checks wait on this one read, within their 2 s deadline.
+            held["all_attached"] = all(attached.acquire(timeout=1.5) for _ in range(3))
             return {"client_id": "c", "client_secret": "s"}
 
-        monkeypatch.setattr(ts, "get_secret", slow)
+        monkeypatch.setattr(ts, "get_secret", held_read)
+        monkeypatch.setattr(ts, "threading", SimpleNamespace(Thread=threading.Thread, Event=CountingEvent))
         results: list = []
         threads = [threading.Thread(target=lambda j=j: results.append(check(clock, jti=j))) for j in ("j1", "j2", "j3")]
         for thread in threads:
@@ -1331,6 +1342,7 @@ class TestOneCallPerKey:
         for thread in threads:
             thread.join(5)
 
+        assert held["all_attached"] is True
         assert [r.status for r in results] == [TokenStatus.ACTIVE] * 3
         assert len(reads) == 1
 
