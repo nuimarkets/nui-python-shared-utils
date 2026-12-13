@@ -2374,7 +2374,7 @@ class TestHttpExchange:
 
     def test_https_round_trip(self, servers, monkeypatch, tmp_path):
         server_ctx, client_ctx = _self_signed_cert(tmp_path)
-        monkeypatch.setattr(ts, "_tls_context", lambda: client_ctx)
+        monkeypatch.setattr(ts, "_tls_context_cache", client_ctx)
         token_server = servers(respond(TOKEN_REPLY), tls=server_ctx)
         status_server = servers(respond(json_reply({"active": True})), tls=server_ctx)
 
@@ -2491,6 +2491,7 @@ class TestDeadline:
             time.sleep(0.6)
             return ssl.create_default_context()
 
+        monkeypatch.setattr(ts, "_tls_context_cache", None)  # a cold start
         monkeypatch.setattr(ts, "_tls_context", slow_context)
         started = time.monotonic()
 
@@ -2498,6 +2499,26 @@ class TestDeadline:
             ts.send("POST", silent_server.url("/", "https"), {}, b"", started + 1.0, ts.MAX_BODY_BYTES)
 
         assert time.monotonic() - started < 1.0 + 0.2
+
+    def test_a_cold_tls_context_build_is_bounded_by_the_deadline(self, servers, monkeypatch):
+        silent_server = servers(silent)
+        release = threading.Event()
+
+        def stalled_context():
+            release.wait(5)
+            return ssl.create_default_context()
+
+        monkeypatch.setattr(ts, "_tls_context_cache", None)
+        monkeypatch.setattr(ts, "_tls_context", stalled_context)
+        started = time.monotonic()
+        try:
+            with pytest.raises(TransportError):
+                ts.send("POST", silent_server.url("/", "https"), {}, b"", started + 0.3, ts.MAX_BODY_BYTES)
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+
+        assert elapsed < 0.3 + SLACK
 
     def test_status_server_stalls_after_the_headers(self, servers, monkeypatch):
         token_server = servers(respond(TOKEN_REPLY))

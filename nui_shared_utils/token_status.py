@@ -903,7 +903,11 @@ def send(
     try:
         if scheme == "https":
             # Build the context first: the handshake's timeout must be the time left after it.
-            context = _tls_context()
+            # The first build loads trust data, so it runs on a worker the deadline bounds;
+            # later calls reuse the built context.
+            context = _tls_context_cache
+            if context is None:
+                context = _call_before(deadline, "tls-context", _tls_context)
             _set_timeout(sock, deadline)
             sock = context.wrap_socket(sock, server_hostname=host)
         _set_timeout(sock, deadline)
