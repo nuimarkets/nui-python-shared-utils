@@ -231,8 +231,9 @@ Nothing outside the process can delete an entry. A `revoked` one lasts until a m
 and at least a minute, unless the bound below evicts it first or the process ends (in Lambda, a new execution
 environment, as after a deployment or a configuration change); `TOKEN_REVOCATION_MODE=off` stops the cache
 being read. A token with no `exp` counts as already expired for an `active` answer, which is never cached for
-it, so each request carrying it calls the issuer while it stays active; a `revoked` answer for it is kept as for
-a token that never expires, so its revocation stands through a later issuer outage.
+it, so every check of it is a cache miss and calls the issuer whenever a miss would (not while the breaker is
+open); a `revoked` answer for it is kept as for a token that never expires, so its revocation stands through a
+later issuer outage.
 The cache holds at most 10,000 answers and drops the least recently used first.
 
 The 2 second deadline is elapsed time from the start of the check and covers DNS, the machine token (including a
@@ -281,11 +282,13 @@ changes them.
 
 The machine token is fetched on the first check that misses the cache, with a form-encoded
 `grant_type=client_credentials` request, and reused until a day before it expires, or until halfway through
-its lifetime when that is under two days (from `expires_in`). A refetch while the current token is still
-valid gets only half the time left, so a stalled token endpoint still leaves time for the status call. If the
-refetch fails, the check falls back to the token stored at that moment, with a warning, but only while it is
-still valid then: a token that expired during the refetch, or that a 401 on another check dropped meanwhile,
-is not used, and the check is `unavailable` (`machine_token`). With
+its lifetime when that is under two days (from `expires_in`); both points are measured as elapsed time as well,
+so a wall clock stepping back cannot stretch them. A refetch while the current token is still valid gets only
+half the time left, so a stalled token endpoint still leaves time for the status call. If the refetch fails, the
+check falls back, with a warning, to whatever token is stored at that moment, while it is still valid: the one
+it started with, or a replacement another check stored meanwhile. Only when no valid token is stored (the one it
+started with expired during the refetch, or a 401 on another check dropped it and nothing replaced it) is the
+check `unavailable` (`machine_token`). With
 `TOKEN_STATUS_CREDENTIALS_SECRET`, each fetch reads that secret through `get_secret`, so a new client secret is
 used from the first fetch 300 seconds or more after the last read.
 
