@@ -7,6 +7,7 @@ import logging
 from typing import Dict, List, Any, Optional, Union
 from datetime import datetime, timedelta, timezone
 
+from .slack_escape import escape_mrkdwn  # noqa: F401  (re-exported)
 from .timezone import NZ_TZ
 
 log = logging.getLogger(__name__)

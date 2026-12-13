@@ -10,6 +10,13 @@ that contained them.
 
 ### Added
 
+- `escape_mrkdwn(value)` escapes `&`, `<` and `>` in a value placed in Slack `mrkdwn`, so
+  text the caller does not control (an exception message, a request header, a name a
+  customer typed) cannot post `<!channel>`, user or channel references, or links whose
+  label hides their target. It leaves `*`, `_`, `~` and backticks formatting, and in block
+  text Slack still turns a bare `@here` into a mention unless the text object sets
+  `"verbatim": true`; the Slack integration guide covers both. Exported from
+  `nui_shared_utils`, and imports nothing, so it works without timezone data.
 - Token status check in `require_auth` (and so `check_auth`): after the signature and expiry check, the
   validator asks the token issuer whether the token is still active. `TOKEN_REVOCATION_MODE` turns it on
   (`off`, `shadow`, `enforce`; default `off`, with which `require_auth` behaves as before, with no call, cache
@@ -25,6 +32,11 @@ that contained them.
   issuer or the path to it failed pauses calls for 10 seconds. Standard library only. `validate_jwt` is
   unchanged. See
   [the JWT guide](docs/guides/jwt-authentication.md#token-status-check-revocation).
+
+### Fixed
+
+- The `powertools_handler` Slack alert escapes the service name, exception type, exception
+  message and function name, so an exception quoting upstream text shows it as typed.
 
 ## [3.0.1] - 2026-12-02
 
