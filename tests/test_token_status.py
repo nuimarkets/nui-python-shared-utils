@@ -1017,7 +1017,7 @@ class TestMachineToken:
         assert len(issuer.status_calls) == 1
 
     def test_the_lifetime_counts_from_before_the_token_request(self, issuer, clock):
-        sent = clock.now
+        sent, sent_mono = clock.now, clock.mono
 
         def slow_grant(call):
             clock.advance(1.5)  # the exchange takes 1.5 s
@@ -1027,7 +1027,7 @@ class TestMachineToken:
         check(clock)
 
         assert (ts._machine_token.refresh_at, ts._machine_token.expires_at) == (sent + 5, sent + 10)
-        assert ts._machine_token.expires_at_mono == pytest.approx(ts._machine_token.refresh_at_mono + 5)
+        assert (ts._machine_token.refresh_at_mono, ts._machine_token.expires_at_mono) == (sent_mono + 5, sent_mono + 10)
 
     def test_a_grant_that_expired_in_transit_is_not_used(self, issuer, clock):
         def slower_than_the_grant(call):
