@@ -244,9 +244,9 @@ bytes cannot hold a request past the deadline. Both URLs must be `https`: the to
 secret and the status call the machine token, so plain `http` is accepted only for a loopback host
 (`localhost`, 127.0.0.0/8, `::1`), and connects only to a loopback address, whatever the name resolves to. Interim responses (`100 Continue`, `103 Early Hints`) are skipped, and the
 response head, interim heads included, is capped at 16 KB. DNS lookups, the Secrets Manager read and the first TLS context build run on a
-daemon thread that the check stops waiting for at the deadline; one per host or secret runs at a time, and a
-check that finds one running waits for its result instead of starting another, so a stall adds waiting checks,
-not threads. The status body is read up to 1 KB and the token endpoint's up to 16 KB, since an RS256 access
+daemon thread that the check stops waiting for at the deadline; one per host, per secret and for the TLS
+context build runs at a time, and a check that finds one running waits for its result instead of starting
+another, so a stall adds waiting checks, not threads. The status body is read up to 1 KB and the token endpoint's up to 16 KB, since an RS256 access
 token alone can pass 1 KB. The client connects to the URL's host directly
 and does not read `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`, so an egress path that needs a proxy reports every
 call as `unavailable`.
