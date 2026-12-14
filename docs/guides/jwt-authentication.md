@@ -264,7 +264,7 @@ answers 401 as for any other invalid token.
 | `TOKEN_STATUS_TOKEN_URL` | unset | OAuth 2 token endpoint for this service's client-credentials grant, `https` (plain `http` only to a loopback host) |
 | `TOKEN_STATUS_CLIENT_ID` | unset | OAuth client ID. Used with `TOKEN_STATUS_CLIENT_SECRET` when both are set. |
 | `TOKEN_STATUS_CLIENT_SECRET` | unset | OAuth client secret |
-| `TOKEN_STATUS_CREDENTIALS_SECRET` | unset | When the two above are not both set: a Secrets Manager secret, `{"client_id": "...", "client_secret": "..."}`, read through `get_secret`, which keeps a read for 300 seconds |
+| `TOKEN_STATUS_CREDENTIALS_SECRET` | unset | When the two above are not both set: a Secrets Manager secret, `{"client_id": "...", "client_secret": "..."}` (an integer `client_id` is sent as text), read through `get_secret`, which keeps a read for 300 seconds |
 
 | Mode | Cache read and call | Refuses |
 | --- | --- | --- |

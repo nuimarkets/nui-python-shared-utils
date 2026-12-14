@@ -1215,8 +1215,26 @@ class TestClientCredentialsSecret:
         from_secret.get_secret_value.assert_not_called()
         assert f"client_id={CLIENT_ID}".encode() in issuer.token_calls[0]["body"]
 
+    def test_a_numeric_client_id_is_sent_as_text(self, issuer, from_secret, clock):
+        from_secret.get_secret_value.return_value = {
+            "SecretString": json.dumps({"client_id": 7, "client_secret": "secret-value-31"})
+        }
+
+        assert check(clock).status is TokenStatus.ACTIVE
+        assert issuer.token_calls[0]["body"] == (
+            b"grant_type=client_credentials&client_id=7&client_secret=secret-value-31"
+        )
+
     @pytest.mark.parametrize(
-        "secret", [{"client_id": "x"}, {"client_secret": "y"}, {"client_id": "", "client_secret": "y"}, {"id": 1}]
+        "secret",
+        [
+            {"client_id": "x"},
+            {"client_secret": "y"},
+            {"client_id": "", "client_secret": "y"},
+            {"id": 1},
+            {"client_id": True, "client_secret": "y"},
+            {"client_id": 7.5, "client_secret": "y"},
+        ],
     )
     def test_incomplete_secret_is_unavailable(self, issuer, from_secret, clock, secret):
         from_secret.get_secret_value.return_value = {"SecretString": json.dumps(secret)}

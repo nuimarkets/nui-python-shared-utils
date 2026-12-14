@@ -854,6 +854,9 @@ def _client_credentials(deadline: float) -> Tuple[str, str]:
 
     client_id = secret.get("client_id") if isinstance(secret, dict) else None
     client_secret = secret.get("client_secret") if isinstance(secret, dict) else None
+    # Client ids are often integers, and a secret may store one unquoted; the form sends it as text.
+    if isinstance(client_id, int) and not isinstance(client_id, bool):
+        client_id = str(client_id)
     if not (isinstance(client_id, str) and client_id and isinstance(client_secret, str) and client_secret):
         raise _MachineTokenError("credentials_secret")
     return client_id, client_secret
