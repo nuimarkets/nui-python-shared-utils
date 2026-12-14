@@ -246,7 +246,9 @@ secret and the status call the machine token, so plain `http` is accepted only f
 response head, interim heads included, is capped at 16 KB. DNS lookups, the Secrets Manager read and the first TLS context build run on a
 daemon thread that the check stops waiting for at the deadline; one per host, per secret and for the TLS
 context build runs at a time, and a check that finds one running waits for its result instead of starting
-another, so a stall adds waiting checks, not threads. The status body is read up to 1 KB and the token endpoint's up to 16 KB, since an RS256 access
+another, so a stall adds waiting checks, not threads. The cost: while one call stays stuck (a Secrets Manager
+read can retry for a minute or more), every check that needs it waits on that call and ends `unavailable` at
+its deadline, even if a fresh call would succeed. The status body is read up to 1 KB and the token endpoint's up to 16 KB, since an RS256 access
 token alone can pass 1 KB. The client connects to the URL's host directly
 and does not read `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`, so an egress path that needs a proxy reports every
 call as `unavailable`.
@@ -300,7 +302,8 @@ public key.
 
 The status route is not RFC 7662 token introspection, which takes the token itself as a form field and answers
 with other fields: do not point `TOKEN_STATUS_URL` at an introspection endpoint. Its answers would not be about
-the caller's token, typically a 4xx on every check, which `fail=open` admits.
+the caller's token: typically a 4xx on every check, which `fail=open` admits, or, from a server that answers the
+misdirected request with `200 {"active": false}`, a revocation of every token, which `enforce` refuses.
 
 The check expects a status route that:
 
