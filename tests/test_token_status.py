@@ -123,7 +123,7 @@ class FakeIssuer:
             self.status_calls.append(call)
             item = self.status_queue.pop(0) if self.status_queue else self.status_default
             return self._resolve(item, call)
-        raise AssertionError(f"unexpected URL {url}")
+        pytest.fail(f"unexpected URL {url}")  # a BaseException, which no handler in the check can swallow
 
     @staticmethod
     def _resolve(item, call):
@@ -843,6 +843,25 @@ class TestIssuerUrls:
 
         assert response.status == 200
         assert connected == ["127.0.0.1"]
+
+    def test_https_still_connects_to_a_remote_address(self, monkeypatch):
+        # The loopback-only rule is for plain http; https must reach the issuer wherever it resolves.
+        connected = []
+
+        def resolves_remote(host, port, *args, **kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", port))]
+
+        def refuse_after_recording(sock, address):
+            connected.append(address)
+            raise ConnectionRefusedError("no network in tests")
+
+        monkeypatch.setattr(socket, "getaddrinfo", resolves_remote)
+        monkeypatch.setattr(socket.socket, "connect", refuse_after_recording)
+
+        with pytest.raises(TransportError):
+            ts.send("POST", "https://issuer.test/status", {}, b"", time.monotonic() + 2, ts.MAX_BODY_BYTES)
+
+        assert connected == [("192.0.2.10", 443)]
 
     def test_plain_http_to_localhost_resolving_only_to_a_remote_address_is_refused(self, monkeypatch):
         connected = []
@@ -2532,9 +2551,11 @@ class TestDeadline:
 
     def test_a_cold_tls_context_build_is_bounded_by_the_deadline(self, servers, monkeypatch):
         silent_server = servers(silent)
+        entered = threading.Event()
         release = threading.Event()
 
         def stalled_context():
+            entered.set()
             release.wait(5)
             return ssl.create_default_context()
 
@@ -2548,7 +2569,8 @@ class TestDeadline:
         finally:
             release.set()
 
-        assert elapsed < 0.3 + SLACK
+        assert entered.is_set()  # the build began, so this is its timeout, not an earlier failure
+        assert 0.3 - 0.1 <= elapsed < 0.3 + SLACK
 
     def test_status_server_stalls_after_the_headers(self, servers, monkeypatch):
         token_server = servers(respond(TOKEN_REPLY))
