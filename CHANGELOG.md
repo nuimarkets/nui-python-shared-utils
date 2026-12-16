@@ -8,6 +8,14 @@ that contained them.
 
 ## [Unreleased]
 
+### Changed
+
+- `get_snowflake_credentials`, and the client factories that call it, log a warning naming a
+  secret that `SNOWFLAKE_*` environment variables left unread. It fires when no field came from
+  the secret, at least one came from the environment, and the secret was named by the
+  `secret_name` argument or `SNOWFLAKE_CREDENTIALS_SECRET`. Precedence is unchanged. Unset the
+  variables the warning lists to read the secret, or stop naming the secret if they are intended.
+
 ## [4.0.0] - 2026-12-16
 
 ### Breaking Changes

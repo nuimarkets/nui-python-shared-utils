@@ -276,6 +276,7 @@ def _warn_if_secret_ignored(
     secret_name: Optional[str],
     resolve_secret: Callable[[], Optional[str]],
     secret_env_vars: Sequence[str],
+    trigger: Optional[str] = None,
 ) -> None:
     """
     Log a warning when environment credentials win over a secret the caller named.
@@ -293,6 +294,8 @@ def _warn_if_secret_ignored(
         secret_name: The secret name the caller passed, if any
         resolve_secret: Returns the secret the store tier would read, if any
         secret_env_vars: Secret-name variables the calling path reads
+        trigger: The environment variables that won, when the path knows them;
+            defaults to the prefix's entry in _ENV_CREDENTIAL_TRIGGERS
     """
     if not secret_name and not any(os.environ.get(var) for var in secret_env_vars):
         return
@@ -309,7 +312,7 @@ def _warn_if_secret_ignored(
         source = next((var for var in secret_env_vars if os.environ.get(var) == resolved_secret), "")
         if not source:
             return
-    trigger = _ENV_CREDENTIAL_TRIGGERS.get(prefix, "environment variables")
+    trigger = trigger or _ENV_CREDENTIAL_TRIGGERS.get(prefix, "environment variables")
     log.warning(
         f"Using {prefix} credentials from the environment ({trigger}) and ignoring secret "
         f"{resolved_secret!r}, named by {source}. Unset the environment credentials to read the secret, "

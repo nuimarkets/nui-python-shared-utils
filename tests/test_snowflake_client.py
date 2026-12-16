@@ -285,6 +285,84 @@ class TestGetCredentials:
         assert captured["name"] == "explicit-secret"
 
 
+class TestWarnWhenNamedSecretUnread:
+    """Environment credentials that leave a named secret unread are reported."""
+
+    @pytest.fixture
+    def get_secret(self, mocker, rsa_private_key_pem):
+        secret = {"account": "sm-acct", "user": "sm-user", "private_key": rsa_private_key_pem.decode("utf-8")}
+        return mocker.patch("nui_shared_utils.secrets_helper.get_secret", return_value=secret)
+
+    @pytest.fixture
+    def complete_env(self, clear_snowflake_env, monkeypatch, rsa_private_key_pem):
+        monkeypatch.setenv("SNOWFLAKE_ACCOUNT", "env-acct")
+        monkeypatch.setenv("SNOWFLAKE_USER", "env-user")
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY", rsa_private_key_pem.decode("utf-8"))
+
+    @staticmethod
+    def _warnings(caplog):
+        return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+    @pytest.mark.parametrize("named_by", ["the secret_name argument", "SNOWFLAKE_CREDENTIALS_SECRET"])
+    def test_env_over_a_named_secret_warns_once(self, complete_env, monkeypatch, get_secret, caplog, named_by):
+        args = ["named-secret"]
+        if named_by == "SNOWFLAKE_CREDENTIALS_SECRET":
+            monkeypatch.setenv(named_by, "named-secret")
+            args = []
+        creds = sc.get_snowflake_credentials(*args)
+        assert creds["account"] == "env-acct"
+        get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert "'named-secret'" in message and named_by in message
+        assert "SNOWFLAKE_ACCOUNT + SNOWFLAKE_USER + SNOWFLAKE_PRIVATE_KEY)" in message
+        assert "BEGIN" not in message and "env-acct" not in message and "env-user" not in message
+
+        # The advice holds: without the variables it lists, the same call reads that secret.
+        for var in ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PRIVATE_KEY"):
+            monkeypatch.delenv(var)
+        caplog.clear()
+        assert sc.get_snowflake_credentials(*args)["account"] == "sm-acct"
+        get_secret.assert_called_once_with("named-secret")
+        assert self._warnings(caplog) == []
+
+    def test_no_secret_named_does_not_warn(self, complete_env, get_secret, caplog):
+        sc.get_snowflake_credentials()
+        assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize("missing", ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PRIVATE_KEY"])
+    def test_a_secret_that_filled_any_field_does_not_warn(self, complete_env, monkeypatch, get_secret, caplog, missing):
+        monkeypatch.delenv(missing)
+        sc.get_snowflake_credentials("named-secret")
+        get_secret.assert_called_once_with("named-secret")
+        assert self._warnings(caplog) == []
+
+    def test_only_the_variables_used_are_listed(
+        self, clear_snowflake_env, monkeypatch, tmp_path, get_secret, caplog, rsa_private_key_pem
+    ):
+        key_file = tmp_path / "key.pem"
+        key_file.write_bytes(rsa_private_key_pem)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PATH", str(key_file))
+        sc.get_snowflake_credentials("named-secret", account="arg-acct", user="arg-user")
+        get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert "(SNOWFLAKE_PRIVATE_KEY_PATH)" in message
+
+    @pytest.mark.parametrize("env_also_set", [False, True])
+    def test_all_fields_passed_explicitly_does_not_warn(
+        self, clear_snowflake_env, monkeypatch, get_secret, caplog, rsa_private_key_pem, env_also_set
+    ):
+        monkeypatch.setenv("SNOWFLAKE_CREDENTIALS_SECRET", "env-named-secret")
+        if env_also_set:
+            monkeypatch.setenv("SNOWFLAKE_ACCOUNT", "env-acct")
+        sc.get_snowflake_credentials("named-secret", account="a", user="u", private_key=rsa_private_key_pem)
+        get_secret.assert_not_called()
+        assert self._warnings(caplog) == []
+
+    def test_factory_warns(self, complete_env, get_secret, caplog):
+        sc.create_snowflake_client(secret_name="named-secret").close()
+        assert len(self._warnings(caplog)) == 1
+
+
 # ---------------------------------------------------------------------------
 # redacting_query_logger
 # ---------------------------------------------------------------------------

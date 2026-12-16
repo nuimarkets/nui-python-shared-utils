@@ -109,8 +109,11 @@ its `host` argument.
   record of which secret names were set explicitly, so it cannot tell one from the package
   default, and that limit, not a judgement that such a name is no choice, is why. The
   [configuration guide](../getting-started/configuration.md#credential-resolution-precedence)
-  describes the warning for users. `get_snowflake_credentials` resolves field by field and does
-  not warn.
+  describes the warning for users. `get_snowflake_credentials` resolves field by field, so it
+  warns only when no field came from the secret and the environment supplied at least one: a
+  secret that filled any field was read, not ignored. Explicit arguments that supply every field
+  do not warn, as an explicit `credentials` dict does not on the other clients, because the call
+  that names the secret also chose what to use instead.
 - Secrets Manager stays the zero-config default in the Lambda runtime: moving from local env creds
   to the store needs no code change, only unsetting the env vars.
 - Explicit-over-remote is a deliberate trust choice. A caller passing a `credentials` dict is
