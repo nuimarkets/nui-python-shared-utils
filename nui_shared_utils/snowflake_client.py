@@ -146,8 +146,9 @@ def _warn_if_secret_unread(
     if not user:
         from_env.append("SNOWFLAKE_USER")
     if private_key is None:
-        inline = os.environ.get("SNOWFLAKE_PRIVATE_KEY")
-        from_env.append("SNOWFLAKE_PRIVATE_KEY" if inline else "SNOWFLAKE_PRIVATE_KEY_PATH")
+        # Both when both are set: the path takes over once the inline key is unset, so
+        # naming only the one that won would not get the secret read.
+        from_env += [var for var in ("SNOWFLAKE_PRIVATE_KEY", "SNOWFLAKE_PRIVATE_KEY_PATH") if os.environ.get(var)]
     if not from_env:
         return
 

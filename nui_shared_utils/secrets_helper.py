@@ -294,8 +294,8 @@ def _warn_if_secret_ignored(
         secret_name: The secret name the caller passed, if any
         resolve_secret: Returns the secret the store tier would read, if any
         secret_env_vars: Secret-name variables the calling path reads
-        trigger: The environment variables that won, when the path knows them;
-            defaults to the prefix's entry in _ENV_CREDENTIAL_TRIGGERS
+        trigger: The environment variables to unset for the secret to be read, when the
+            path knows them; defaults to the prefix's entry in _ENV_CREDENTIAL_TRIGGERS
     """
     if not secret_name and not any(os.environ.get(var) for var in secret_env_vars):
         return

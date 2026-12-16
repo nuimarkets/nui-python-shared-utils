@@ -347,6 +347,23 @@ class TestWarnWhenNamedSecretUnread:
         (message,) = self._warnings(caplog)
         assert "(SNOWFLAKE_PRIVATE_KEY_PATH)" in message
 
+    def test_both_key_variables_are_listed_when_both_are_set(
+        self, clear_snowflake_env, monkeypatch, tmp_path, get_secret, caplog, rsa_private_key_pem
+    ):
+        """Unsetting the inline key alone falls back to the path, not to the secret."""
+        key_file = tmp_path / "key.pem"
+        key_file.write_bytes(rsa_private_key_pem)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY", rsa_private_key_pem.decode("utf-8"))
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PATH", str(key_file))
+        sc.get_snowflake_credentials("named-secret", account="arg-acct", user="arg-user")
+        (message,) = self._warnings(caplog)
+        assert "(SNOWFLAKE_PRIVATE_KEY + SNOWFLAKE_PRIVATE_KEY_PATH)" in message
+
+        for var in ("SNOWFLAKE_PRIVATE_KEY", "SNOWFLAKE_PRIVATE_KEY_PATH"):
+            monkeypatch.delenv(var)
+        sc.get_snowflake_credentials("named-secret", account="arg-acct", user="arg-user")
+        get_secret.assert_called_once_with("named-secret")
+
     @pytest.mark.parametrize("env_also_set", [False, True])
     def test_all_fields_passed_explicitly_does_not_warn(
         self, clear_snowflake_env, monkeypatch, get_secret, caplog, rsa_private_key_pem, env_also_set

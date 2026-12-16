@@ -21,7 +21,7 @@ Credentials resolve in the same order as the other shared clients:
 Account, user and private key resolve separately, so the secret fills only what the first two
 leave out. When environment variables leave nothing for it to fill, a secret you named with
 `secret_name=` or `SNOWFLAKE_CREDENTIALS_SECRET` is not read, and a warning names that secret
-and the variables that won. Passing all three as arguments does not warn.
+and the variables to unset if you want it read. Passing all three as arguments does not warn.
 
 Supported direct environment variables:
 
