@@ -24,6 +24,13 @@ The helper functions `get_elasticsearch_credentials`, `get_database_credentials`
 they return those values without calling Secrets Manager. `get_database_credentials` applies the
 MySQL defaults; `PostgreSQLClient` applies the PostgreSQL ones on both the env and the secret path.
 
+When the env tier wins while a secret is named, by the `secret_name` argument or by a
+secret-name variable such as `DB_CREDENTIALS_SECRET`, the client or helper logs a warning naming
+the secret it would otherwise read, so leftover env credentials (a local `.env`, a stale function variable) cannot
+silently replace it. A secret named only with `configure(...)` does not warn, because the config
+cannot tell a name set that way from the package default. To read the named secret, unset the env
+credentials; if the env credentials are the ones you want, stop naming the secret.
+
 The Elasticsearch host resolves as: the client's `host` argument, then `ES_HOST` (or
 `ELASTICSEARCH_HOST`), then an explicit config host set with `nui.configure(es_host=...)`,
 `Config(es_host=...)` or `get_config().es_host = ...`, then the secret's `host` field, then the built-in default

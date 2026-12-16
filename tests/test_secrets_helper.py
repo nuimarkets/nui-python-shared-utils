@@ -2,6 +2,8 @@
 Tests for secrets_helper module.
 """
 
+import logging
+
 import pytest
 import json
 import os
@@ -656,3 +658,369 @@ class TestHelperEnvBeforeSecretsManager:
         get_secret.assert_not_called()
         assert db["host"] == "env-db"
         assert slack["bot_token"] == "xoxb-env"
+
+
+class TestWarnWhenNamedSecretIgnored:
+    """Env credentials keep precedence, and a secret named alongside them is reported, not silently dropped."""
+
+    LOGGER = "nui_shared_utils.secrets_helper"
+
+    # Every variable that can trigger env credentials or name a secret, per service.
+    ENV_NAMES = [
+        "DB_HOST",
+        "DB_PASSWORD",
+        "DB_PORT",
+        "DB_USERNAME",
+        "DB_DATABASE",
+        "DB_CREDENTIALS_SECRET",
+        "DBCREDENTIALS_SECRET",
+        "DATABASE_CREDENTIALS_SECRET",
+        "ES_PASSWORD",
+        "ES_PASS",
+        "ES_USERNAME",
+        "ES_USER",
+        "ES_HOST",
+        "ELASTICSEARCH_HOST",
+        "ES_CREDENTIALS_SECRET",
+        "ESCREDENTIALS_SECRET",
+        "ELASTICSEARCH_CREDENTIALS_SECRET",
+        "SLACK_BOT_TOKEN",
+        "SLACK_WEBHOOK_URL",
+        "SLACK_CREDENTIALS_SECRET",
+        "SLACKCREDENTIALS_SECRET",
+    ]
+
+    # helper, env that triggers the env tier, secret-name env vars the helper reads, a valid secret
+    SERVICES = {
+        "db": (
+            "get_database_credentials",
+            {"DB_HOST": "env-db", "DB_PASSWORD": "env-db-password"},
+            ["DB_CREDENTIALS_SECRET", "DATABASE_CREDENTIALS_SECRET"],
+            {"host": "secret-db", "username": "u", "password": "secret-db-password"},
+        ),
+        "es": (
+            "get_elasticsearch_credentials",
+            {"ES_PASSWORD": "env-es-password"},
+            ["ES_CREDENTIALS_SECRET", "ELASTICSEARCH_CREDENTIALS_SECRET"],
+            {"host": "secret-es:9200", "username": "u", "password": "secret-es-password"},
+        ),
+        "slack": (
+            "get_slack_credentials",
+            {"SLACK_BOT_TOKEN": "xoxb-env"},
+            ["SLACK_CREDENTIALS_SECRET"],
+            {"bot_token": "xoxb-secret"},
+        ),
+    }
+
+    # The clients also read the compact {PREFIX}CREDENTIALS_SECRET form; the helpers do not.
+    CLIENT_SECRET_VARS = {
+        "db": ["DB_CREDENTIALS_SECRET", "DBCREDENTIALS_SECRET", "DATABASE_CREDENTIALS_SECRET"],
+        "es": ["ES_CREDENTIALS_SECRET", "ESCREDENTIALS_SECRET", "ELASTICSEARCH_CREDENTIALS_SECRET"],
+        "slack": ["SLACK_CREDENTIALS_SECRET", "SLACKCREDENTIALS_SECRET"],
+    }
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch, caplog):
+        for name in self.ENV_NAMES:
+            monkeypatch.delenv(name, raising=False)
+        self._fresh_config(monkeypatch)
+        caplog.set_level(logging.WARNING, logger=self.LOGGER)
+
+    @staticmethod
+    def _fresh_config(monkeypatch):
+        """Rebuild the global config on next use, so it reads the env the test just set."""
+        monkeypatch.setattr("nui_shared_utils.config._default_config", None)
+
+    @staticmethod
+    def _set_env(monkeypatch, env):
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+
+    def _warnings(self, caplog):
+        return [r.getMessage() for r in caplog.records if r.name == self.LOGGER and r.levelno == logging.WARNING]
+
+    @pytest.mark.parametrize("service", SERVICES)
+    def test_env_wins_over_secret_name_argument_and_warns(self, service, monkeypatch, caplog):
+        helper, env, _, _ = self.SERVICES[service]
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        with patch("nui_shared_utils.secrets_helper.get_secret") as get_secret:
+            getattr(secrets_helper, helper)("named-secret")
+
+        get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert "secret 'named-secret', named by the secret_name argument" in message
+        for value in env.values():
+            if "password" in value or value.startswith("xoxb"):
+                assert value not in message
+
+    @pytest.mark.parametrize("service,var", [(service, var) for service, spec in SERVICES.items() for var in spec[2]])
+    def test_env_wins_over_secret_name_env_var_and_warns_with_the_secret_read_without_env(
+        self, service, var, monkeypatch, caplog
+    ):
+        helper, env, _, secret = self.SERVICES[service]
+        named = f"{var.lower()}-secret"
+        monkeypatch.setenv(var, named)
+        self._set_env(monkeypatch, env)
+        with patch("nui_shared_utils.secrets_helper.get_secret") as get_secret:
+            getattr(secrets_helper, helper)()
+
+        get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert f"secret '{named}', named by {var}" in message
+
+        # The remediation holds: without the env credentials this path reads that same secret.
+        for name in env:
+            monkeypatch.delenv(name)
+        with patch("nui_shared_utils.secrets_helper.get_secret", return_value=dict(secret)) as get_secret:
+            getattr(secrets_helper, helper)()
+        get_secret.assert_called_once_with(named)
+
+    PACKAGE_DEFAULT_SECRETS = {
+        "db": "database-credentials",
+        "es": "elasticsearch-credentials",
+        "slack": "slack-credentials",
+    }
+
+    @pytest.mark.parametrize("service", SERVICES)
+    def test_helper_ignores_a_secret_variable_it_does_not_read(self, service, monkeypatch, caplog):
+        helper, env, _, _ = self.SERVICES[service]
+        # The compact form holds the very name the helper resolves to (its default), so only the
+        # helper's own variable list, not the value check, keeps the warning from crediting it.
+        monkeypatch.setenv(f"{service.upper()}CREDENTIALS_SECRET", self.PACKAGE_DEFAULT_SECRETS[service])
+        self._set_env(monkeypatch, env)
+        with patch("nui_shared_utils.secrets_helper.get_secret"):
+            getattr(secrets_helper, helper)()
+
+        assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize("service", SERVICES)
+    def test_secret_name_without_env_credentials_reads_secret_without_warning(self, service, caplog):
+        helper, _, _, secret = self.SERVICES[service]
+        with patch("nui_shared_utils.secrets_helper.get_secret", return_value=dict(secret)) as get_secret:
+            getattr(secrets_helper, helper)("named-secret")
+
+        get_secret.assert_called_once_with("named-secret")
+        assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize("service", SERVICES)
+    def test_env_credentials_with_only_a_config_default_do_not_warn(self, service, monkeypatch, caplog):
+        helper, env, _, _ = self.SERVICES[service]
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        with patch("nui_shared_utils.secrets_helper.get_secret") as get_secret:
+            getattr(secrets_helper, helper)()
+
+        get_secret.assert_not_called()
+        assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize("named", [False, True])
+    # The Elasticsearch helper reads the config for its host unless a host variable is set.
+    @pytest.mark.parametrize(
+        "service,extra_env",
+        [
+            ("db", {}),
+            ("slack", {}),
+            ("es", {"ES_HOST": "env-es:9200"}),
+            ("es", {"ELASTICSEARCH_HOST": "env-es:9200"}),
+        ],
+    )
+    def test_env_only_helper_call_leaves_the_global_config_uncreated(
+        self, service, extra_env, named, monkeypatch, caplog
+    ):
+        from nui_shared_utils import config as config_module
+
+        helper, env, secret_vars, _ = self.SERVICES[service]
+        if named:
+            monkeypatch.setenv(secret_vars[-1], "named-by-env")
+        self._set_env(monkeypatch, {**env, **extra_env})
+        with patch("nui_shared_utils.secrets_helper.get_secret"):
+            getattr(secrets_helper, helper)()
+
+        assert config_module._default_config is None
+        assert len(self._warnings(caplog)) == (1 if named else 0)
+
+    def test_env_only_slack_call_does_not_pin_a_later_database_secret(self, monkeypatch):
+        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-env")
+        with patch("nui_shared_utils.secrets_helper.get_secret"):
+            secrets_helper.get_slack_credentials()
+
+        monkeypatch.setenv("DATABASE_CREDENTIALS_SECRET", "late-database-secret")
+        with patch(
+            "nui_shared_utils.secrets_helper.get_secret",
+            return_value={"host": "h", "username": "u", "password": "p"},
+        ) as get_secret:
+            secrets_helper.get_database_credentials()
+
+        get_secret.assert_called_once_with("late-database-secret")
+
+    # A config-chosen secret with a different name in a variable the config also reads: the
+    # store tier reads the configured name, so the variable named nothing and must not be credited.
+    @pytest.mark.parametrize("path", ["helper", "client"])
+    @pytest.mark.parametrize(
+        "service,config_key,var",
+        [
+            ("db", "db_credentials_secret", "DATABASE_CREDENTIALS_SECRET"),
+            ("es", "es_credentials_secret", "ELASTICSEARCH_CREDENTIALS_SECRET"),
+        ],
+    )
+    def test_config_chosen_secret_is_not_credited_to_a_variable_holding_another_name(
+        self, service, config_key, var, path, monkeypatch, caplog
+    ):
+        from nui_shared_utils.config import configure
+
+        helper, env, _, _ = self.SERVICES[service]
+        monkeypatch.setenv(var, "other-secret")
+        self._set_env(monkeypatch, env)
+        configure(**{config_key: "cfg-secret"})
+        with (
+            patch("nui_shared_utils.base_client.get_secret") as base_get_secret,
+            patch("nui_shared_utils.secrets_helper.get_secret") as helper_get_secret,
+        ):
+            if path == "helper":
+                getattr(secrets_helper, helper)()
+            else:
+                self._build_client(service)
+
+        base_get_secret.assert_not_called()
+        helper_get_secret.assert_not_called()
+        assert self._warnings(caplog) == []
+
+    def _build_client(self, service, **kwargs):
+        if service == "db":
+            from nui_shared_utils.db_client import DatabaseClient
+
+            return DatabaseClient(**kwargs)
+        if service == "es":
+            from nui_shared_utils.es_client import ElasticsearchClient
+
+            with patch("nui_shared_utils.es_client.Elasticsearch"):
+                return ElasticsearchClient(**kwargs)
+        from nui_shared_utils.slack_client import SlackClient
+
+        with patch("nui_shared_utils.slack_client.WebClient"):
+            return SlackClient(**kwargs)
+
+    @pytest.mark.parametrize("service", SERVICES)
+    def test_client_env_wins_over_secret_name_and_warns(self, service, monkeypatch, caplog):
+        _, env, _, _ = self.SERVICES[service]
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        with (
+            patch("nui_shared_utils.base_client.get_secret") as base_get_secret,
+            patch("nui_shared_utils.secrets_helper.get_secret") as helper_get_secret,
+        ):
+            self._build_client(service, secret_name="named-secret")
+
+        base_get_secret.assert_not_called()
+        helper_get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert "secret 'named-secret', named by the secret_name argument" in message
+
+    @pytest.mark.parametrize("service", SERVICES)
+    def test_client_secret_name_without_env_credentials_reads_secret_without_warning(self, service, caplog):
+        _, _, _, secret = self.SERVICES[service]
+        with (
+            patch("nui_shared_utils.base_client.get_secret", return_value=dict(secret)) as base_get_secret,
+            patch("nui_shared_utils.secrets_helper.get_secret", return_value=dict(secret)) as helper_get_secret,
+        ):
+            self._build_client(service, secret_name="named-secret")
+
+        calls = base_get_secret.call_args_list + helper_get_secret.call_args_list
+        assert [c.args[0] for c in calls] == ["named-secret"]
+        assert self._warnings(caplog) == []
+
+    @pytest.mark.parametrize(
+        "service,var", [(service, var) for service, names in CLIENT_SECRET_VARS.items() for var in names]
+    )
+    def test_client_env_wins_over_secret_name_env_var_and_warns_with_the_secret_read_without_env(
+        self, service, var, monkeypatch, caplog
+    ):
+        _, env, _, secret = self.SERVICES[service]
+        named = f"{var.lower()}-secret"
+        monkeypatch.setenv(var, named)
+        self._set_env(monkeypatch, env)
+        with (
+            patch("nui_shared_utils.base_client.get_secret") as base_get_secret,
+            patch("nui_shared_utils.secrets_helper.get_secret") as helper_get_secret,
+        ):
+            self._build_client(service)
+
+        base_get_secret.assert_not_called()
+        helper_get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert f"secret '{named}', named by {var}" in message
+
+        for name in env:
+            monkeypatch.delenv(name)
+        with (
+            patch("nui_shared_utils.base_client.get_secret", return_value=dict(secret)) as base_get_secret,
+            patch("nui_shared_utils.secrets_helper.get_secret", return_value=dict(secret)) as helper_get_secret,
+        ):
+            self._build_client(service)
+        calls = base_get_secret.call_args_list + helper_get_secret.call_args_list
+        assert [c.args[0] for c in calls] == [named]
+
+    def test_unresolvable_secret_name_skips_the_warning_and_keeps_env_credentials(self, monkeypatch, caplog):
+        from nui_shared_utils.db_client import DatabaseClient
+
+        class EnvOnlyClient(DatabaseClient):
+            def _get_default_secret_name(self) -> str:
+                raise NotImplementedError("env only")
+
+        self._set_env(monkeypatch, {"DB_HOST": "env-db", "DB_PASSWORD": "env-db-password"})
+        monkeypatch.setenv("DB_CREDENTIALS_SECRET", "named-by-env")
+        with patch("nui_shared_utils.secrets_helper.get_secret") as get_secret:
+            client = EnvOnlyClient(secret_name="named-secret")
+            with patch("nui_shared_utils.secrets_helper._config_snapshot", side_effect=RuntimeError("no config")):
+                monkeypatch.delenv("DB_CREDENTIALS_SECRET")
+                monkeypatch.setenv("DATABASE_CREDENTIALS_SECRET", "named-by-env")
+                helper = secrets_helper.get_database_credentials()
+
+        get_secret.assert_not_called()
+        assert client.credentials["host"] == "env-db"
+        assert helper["host"] == "env-db"
+        assert self._warnings(caplog) == []
+
+    def test_postgresql_client_env_wins_over_secret_name_and_warns(self, monkeypatch, caplog):
+        from nui_shared_utils.db_client import PostgreSQLClient
+
+        monkeypatch.setenv("DB_HOST", "env-db")
+        monkeypatch.setenv("DB_PASSWORD", "env-db-password")
+        with patch("nui_shared_utils.secrets_helper.get_secret") as get_secret:
+            PostgreSQLClient(secret_name="named-secret")
+
+        get_secret.assert_not_called()
+        (message,) = self._warnings(caplog)
+        assert "secret 'named-secret', named by the secret_name argument" in message
+        assert "env-db-password" not in message
+
+    def test_custom_client_warns_through_its_own_prefix(self, monkeypatch, caplog):
+        """A consumer's own BaseClient subclass, whose prefix has no aliases, is credited through {PREFIX}_CREDENTIALS_SECRET."""
+        from nui_shared_utils.base_client import BaseClient
+
+        class CustomClient(BaseClient):
+            def _get_default_config_prefix(self) -> str:
+                return "custom"
+
+            def _get_default_secret_name(self) -> str:
+                return "custom-credentials"
+
+            def _create_service_client(self):
+                return None
+
+            def _resolve_credentials_from_env(self):
+                token = os.environ.get("CUSTOM_TOKEN")
+                return {"token": token} if token else None
+
+        monkeypatch.setenv("CUSTOM_TOKEN", "custom-env-token")
+        monkeypatch.setenv("CUSTOM_CREDENTIALS_SECRET", "named-custom")
+        with patch("nui_shared_utils.base_client.get_secret") as get_secret:
+            client = CustomClient()
+
+        get_secret.assert_not_called()
+        assert client.credentials == {"token": "custom-env-token"}
+        (message,) = self._warnings(caplog)
+        assert "secret 'named-custom', named by CUSTOM_CREDENTIALS_SECRET" in message
+        assert "(environment variables)" in message
+        assert "custom-env-token" not in message

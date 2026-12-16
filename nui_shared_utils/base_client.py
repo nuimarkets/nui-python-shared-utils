@@ -8,7 +8,8 @@ from typing import Optional, Dict, Any
 from abc import ABC, abstractmethod
 
 from .config import get_config
-from .secrets_helper import get_secret
+from .secrets_helper import _SECRET_NAME_ENV_ALIASES, get_secret
+from .secrets_helper import _warn_if_secret_ignored as _log_ignored_secret
 from .utils import resolve_config_value, validate_required_param, handle_client_errors
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,8 @@ class BaseClient(ABC):
         Credential resolution precedence:
         1. Explicit ``credentials`` dict — skip other credential sources
            (an Elasticsearch host key still follows the client's host priority)
-        2. Environment variables (per-client patterns) — skip Secrets Manager
+        2. Environment variables (per-client patterns) — skip Secrets Manager,
+           logging a warning when a secret name was given and is ignored
         3. Secrets Manager (existing behavior) — unchanged
 
         Args:
@@ -124,10 +126,29 @@ class BaseClient(ABC):
         env_credentials = self._resolve_credentials_from_env()
         if env_credentials is not None:
             log.debug("Using credentials from environment variables")
+            self._warn_if_secret_ignored(secret_name)
             return env_credentials
 
         # 3. Secrets Manager
         return self._fetch_credentials_from_sm(secret_name)
+
+    def _secret_name_env_vars(self) -> tuple:
+        """Secret-name environment variables this client reads, in resolution order."""
+        prefix = self.config_key_prefix.upper()
+        return (
+            f"{prefix}_CREDENTIALS_SECRET",
+            f"{prefix}CREDENTIALS_SECRET",
+            *_SECRET_NAME_ENV_ALIASES.get(self.config_key_prefix, ()),
+        )
+
+    def _warn_if_secret_ignored(self, secret_name: Optional[str]) -> None:
+        """Warn when env credentials win over the secret the store tier would read, if one was named."""
+        _log_ignored_secret(
+            self.config_key_prefix,
+            secret_name,
+            lambda: self._resolve_secret_name(secret_name),
+            self._secret_name_env_vars(),
+        )
 
     def _resolve_secret_name(self, secret_name: Optional[str]) -> str:
         """

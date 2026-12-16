@@ -201,7 +201,9 @@ Clients resolve credentials in this order (first match wins):
 
 1. **Explicit `credentials` dict** — constructor param, skips other credential sources;
    an Elasticsearch `host` key still follows the host order below
-2. **Environment variables** — per-client patterns, skips Secrets Manager
+2. **Environment variables** — per-client patterns, skips Secrets Manager, and logs a warning
+   when the `secret_name` argument or a secret-name env var (`DB_CREDENTIALS_SECRET`, ...) names a
+   secret that is then ignored
 3. **AWS Secrets Manager** — default behavior
 
 The `get_*_credentials` helpers in `secrets_helper.py` follow tiers 2 and 3 through the same

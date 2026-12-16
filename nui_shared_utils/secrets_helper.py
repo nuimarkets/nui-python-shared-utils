@@ -9,9 +9,10 @@ import logging
 import math
 import time
 from urllib.parse import urlparse
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
-from .config import get_config
+from . import config as _config_module
+from .config import Config, get_config
 
 log = logging.getLogger(__name__)
 
@@ -245,6 +246,77 @@ def _normalise_slack_secret(creds: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# Secret-name environment variables the config reads for a prefix, so they reach both
+# the clients (through the config fallback) and the get_*_credentials helpers.
+_SECRET_NAME_ENV_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "db": ("DB_CREDENTIALS_SECRET", "DATABASE_CREDENTIALS_SECRET"),
+    "es": ("ES_CREDENTIALS_SECRET", "ELASTICSEARCH_CREDENTIALS_SECRET"),
+    "slack": ("SLACK_CREDENTIALS_SECRET",),
+}
+
+# The environment variables that make each prefix resolve from the environment.
+_ENV_CREDENTIAL_TRIGGERS: Dict[str, str] = {
+    "db": "DB_HOST + DB_PASSWORD",
+    "es": "ES_PASSWORD or ES_PASS",
+    "slack": "SLACK_BOT_TOKEN",
+}
+
+
+def _config_snapshot() -> Config:
+    """
+    The global config if one exists, else a throwaway one built from the current
+    environment, which is what get_config() would create now. Never installs it, so
+    an env-only credential call leaves the global config uncreated, as before.
+    """
+    return _config_module._default_config or Config()
+
+
+def _warn_if_secret_ignored(
+    prefix: str,
+    secret_name: Optional[str],
+    resolve_secret: Callable[[], Optional[str]],
+    secret_env_vars: Sequence[str],
+) -> None:
+    """
+    Log a warning when environment credentials win over a secret the caller named.
+
+    ``resolve_secret`` returns the name the store tier of the same path would read;
+    it runs only when a name is in play, and if it raises, the warning is skipped
+    (logged at debug), so a log-only path never fails credential resolution. That secret counts as named when the caller
+    passed ``secret_name`` or when one of ``secret_env_vars`` (the variables that
+    path reads) holds it. A name from config or the package default does not warn: the
+    config keeps no record of names set with configure(), so it cannot tell one from the
+    default. The message carries secret names only, never a credential value.
+
+    Args:
+        prefix: Credential prefix ("db", "es", "slack" or a client's own)
+        secret_name: The secret name the caller passed, if any
+        resolve_secret: Returns the secret the store tier would read, if any
+        secret_env_vars: Secret-name variables the calling path reads
+    """
+    if not secret_name and not any(os.environ.get(var) for var in secret_env_vars):
+        return
+    try:
+        resolved_secret = resolve_secret()
+    except Exception:
+        log.debug(f"Could not resolve the {prefix} secret name for the ignored-secret warning", exc_info=True)
+        return
+    if not resolved_secret:
+        return
+    if secret_name:
+        source = "the secret_name argument"
+    else:
+        source = next((var for var in secret_env_vars if os.environ.get(var) == resolved_secret), "")
+        if not source:
+            return
+    trigger = _ENV_CREDENTIAL_TRIGGERS.get(prefix, "environment variables")
+    log.warning(
+        f"Using {prefix} credentials from the environment ({trigger}) and ignoring secret "
+        f"{resolved_secret!r}, named by {source}. Unset the environment credentials to read the secret, "
+        f"or stop naming it ({source}) if the environment credentials are intended."
+    )
+
+
 def get_database_credentials(secret_name: Optional[str] = None) -> Dict:
     """
     Get MySQL database credentials with standardized field names.
@@ -256,13 +328,21 @@ def get_database_credentials(secret_name: Optional[str] = None) -> Dict:
 
     Args:
         secret_name: Override default secret name for Secrets Manager lookup.
-            Ignored when credentials are resolved from environment variables.
+            Ignored when credentials are resolved from environment variables,
+            with a warning logged when this argument or a secret-name environment
+            variable this function reads names the secret it would otherwise read.
 
     Returns:
         Dict with host, port, username, password, database
     """
     env_creds = _db_credentials_from_env("mysql")
     if env_creds is not None:
+        _warn_if_secret_ignored(
+            "db",
+            secret_name,
+            lambda: secret_name or os.environ.get("DB_CREDENTIALS_SECRET") or _config_snapshot().db_credentials_secret,
+            _SECRET_NAME_ENV_ALIASES["db"],
+        )
         return env_creds
 
     config = get_config()
@@ -288,13 +368,22 @@ def get_elasticsearch_credentials(secret_name: Optional[str] = None) -> Dict:
 
     Args:
         secret_name: Override default secret name for Secrets Manager lookup.
-            Ignored when credentials are resolved from environment variables.
+            Ignored when credentials are resolved from environment variables,
+            with a warning logged when this argument or a secret-name environment
+            variable this function reads names the secret it would otherwise read.
 
     Returns:
         Dict with host, username, password
     """
     creds = _es_credentials_from_env()
-    if creds is None:
+    if creds is not None:
+        _warn_if_secret_ignored(
+            "es",
+            secret_name,
+            lambda: secret_name or os.environ.get("ES_CREDENTIALS_SECRET") or _config_snapshot().es_credentials_secret,
+            _SECRET_NAME_ENV_ALIASES["es"],
+        )
+    else:
         config = get_config()
         secret = secret_name or os.environ.get("ES_CREDENTIALS_SECRET") or config.es_credentials_secret
         if not secret:
@@ -316,13 +405,23 @@ def get_slack_credentials(secret_name: Optional[str] = None) -> Dict:
 
     Args:
         secret_name: Override default secret name for Secrets Manager lookup.
-            Ignored when credentials are resolved from environment variables.
+            Ignored when credentials are resolved from environment variables,
+            with a warning logged when this argument or a secret-name environment
+            variable this function reads names the secret it would otherwise read.
 
     Returns:
         Dict with bot_token and optional webhook_url
     """
     env_creds = _slack_credentials_from_env()
     if env_creds is not None:
+        _warn_if_secret_ignored(
+            "slack",
+            secret_name,
+            lambda: secret_name
+            or os.environ.get("SLACK_CREDENTIALS_SECRET")
+            or _config_snapshot().slack_credentials_secret,
+            _SECRET_NAME_ENV_ALIASES["slack"],
+        )
         return env_creds
 
     config = get_config()
