@@ -8,6 +8,8 @@ that contained them.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-16
+
 ### Breaking Changes
 
 - `create_snowflake_client()` and `create_async_snowflake_client()` no longer default
@@ -38,11 +40,10 @@ that contained them.
 - When env credentials win over a named secret, every `BaseClient` subclass (the database,
   Elasticsearch and Slack clients, and a consumer's own) and the `get_database_credentials`,
   `get_elasticsearch_credentials` and `get_slack_credentials` helpers log a warning naming the
-  ignored secret. A secret counts as
-  named when it comes from the `secret_name` argument or a secret-name environment variable
-  such as `DB_CREDENTIALS_SECRET`; a name set with `configure(...)` does not warn. Precedence is
-  unchanged: env credentials still win. Unset them to read the secret, or stop naming the secret
-  if the env credentials are intended.
+  ignored secret. A secret counts as named when it comes from the `secret_name` argument or a
+  secret-name environment variable such as `DB_CREDENTIALS_SECRET`; a name set with
+  `configure(...)` does not warn. Precedence is unchanged: env credentials still win. Unset
+  them to read the secret, or stop naming the secret if the env credentials are intended.
 
 ### Fixed
 
@@ -457,7 +458,8 @@ This patch release includes a breaking credential-resolution change.
 - Basic project structure
 - Python package configuration
 
-[Unreleased]: https://github.com/nuimarkets/nui-python-shared-utils/compare/3.0.1...HEAD
+[Unreleased]: https://github.com/nuimarkets/nui-python-shared-utils/compare/4.0.0...HEAD
+[4.0.0]: https://github.com/nuimarkets/nui-python-shared-utils/compare/3.0.1...4.0.0
 [3.0.1]: https://github.com/nuimarkets/nui-python-shared-utils/compare/3.0.0...3.0.1
 [3.0.0]: https://github.com/nuimarkets/nui-python-shared-utils/compare/2.7.0...3.0.0
 [2.7.0]: https://github.com/nuimarkets/nui-python-shared-utils/compare/2.6.0...2.7.0
