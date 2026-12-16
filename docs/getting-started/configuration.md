@@ -27,8 +27,9 @@ MySQL defaults; `PostgreSQLClient` applies the PostgreSQL ones on both the env a
 When the env tier wins while a secret is named, by the `secret_name` argument or by a
 secret-name variable such as `DB_CREDENTIALS_SECRET`, the client or helper logs a warning naming
 the secret it would otherwise read, so leftover env credentials (a local `.env`, a stale function variable) cannot
-silently replace it. A secret name that comes only from `configure(...)` or the package default
-does not warn. To read the named secret, unset the env credentials.
+silently replace it. A secret named only with `configure(...)` does not warn, because the config
+cannot tell a name set that way from the package default. To read the named secret, unset the env
+credentials; if the env credentials are the ones you want, stop naming the secret.
 
 The Elasticsearch host resolves as: the client's `host` argument, then `ES_HOST` (or
 `ELASTICSEARCH_HOST`), then an explicit config host set with `nui.configure(es_host=...)`,

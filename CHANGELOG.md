@@ -20,12 +20,14 @@ that contained them.
 
 ### Changed
 
-- When env credentials win over a named secret, the database, Elasticsearch and Slack clients
-  and the `get_database_credentials`, `get_elasticsearch_credentials` and
-  `get_slack_credentials` helpers log a warning naming the ignored secret. A secret counts as
+- When env credentials win over a named secret, every `BaseClient` subclass (the database,
+  Elasticsearch and Slack clients, and a consumer's own) and the `get_database_credentials`,
+  `get_elasticsearch_credentials` and `get_slack_credentials` helpers log a warning naming the
+  ignored secret. A secret counts as
   named when it comes from the `secret_name` argument or a secret-name environment variable
-  such as `DB_CREDENTIALS_SECRET`. Precedence is unchanged: env credentials still win. Unset
-  them to read the secret.
+  such as `DB_CREDENTIALS_SECRET`; a name set with `configure(...)` does not warn. Precedence is
+  unchanged: env credentials still win. Unset them to read the secret, or stop naming the secret
+  if the env credentials are intended.
 
 ### Fixed
 

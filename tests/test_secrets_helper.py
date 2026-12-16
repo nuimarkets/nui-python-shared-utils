@@ -994,3 +994,33 @@ class TestWarnWhenNamedSecretIgnored:
         (message,) = self._warnings(caplog)
         assert "secret 'named-secret', named by the secret_name argument" in message
         assert "env-db-password" not in message
+
+    def test_custom_client_warns_through_its_own_prefix(self, monkeypatch, caplog):
+        """A consumer's own BaseClient subclass, whose prefix has no aliases, is credited through {PREFIX}_CREDENTIALS_SECRET."""
+        from nui_shared_utils.base_client import BaseClient
+
+        class CustomClient(BaseClient):
+            def _get_default_config_prefix(self) -> str:
+                return "custom"
+
+            def _get_default_secret_name(self) -> str:
+                return "custom-credentials"
+
+            def _create_service_client(self):
+                return None
+
+            def _resolve_credentials_from_env(self):
+                token = os.environ.get("CUSTOM_TOKEN")
+                return {"token": token} if token else None
+
+        monkeypatch.setenv("CUSTOM_TOKEN", "custom-env-token")
+        monkeypatch.setenv("CUSTOM_CREDENTIALS_SECRET", "named-custom")
+        with patch("nui_shared_utils.base_client.get_secret") as get_secret:
+            client = CustomClient()
+
+        get_secret.assert_not_called()
+        assert client.credentials == {"token": "custom-env-token"}
+        (message,) = self._warnings(caplog)
+        assert "secret 'named-custom', named by CUSTOM_CREDENTIALS_SECRET" in message
+        assert "(environment variables)" in message
+        assert "custom-env-token" not in message

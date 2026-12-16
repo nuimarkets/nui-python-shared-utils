@@ -66,8 +66,9 @@ its `host` argument.
 
 ## Alternatives considered
 
-- **An explicit `secret_name` outranks env credentials.** Rejected: it splits the ladder by
-  caller, so the same client resolves differently depending on how it was constructed, and it
+- **An explicit `secret_name` outranks env credentials.** Rejected: callers that hard-code
+  `secret_name=` and run with env credentials locally would start calling Secrets Manager on
+  every local run, `DatabaseClient` and the other clients would need the same change, and it
   does not cover a secret named through the environment (`DB_CREDENTIALS_SECRET`), which is
   how consumers name one. Env keeps precedence, and a named secret it overrides is logged.
 - **Always call Secrets Manager (first, or unconditionally).** Simplest single code path, and the
@@ -101,10 +102,15 @@ its `host` argument.
   a stale function variable) would otherwise replace that secret unnoticed. When the env tier wins
   while the `secret_name` argument or a secret-name environment variable that path reads
   (`DB_CREDENTIALS_SECRET`, `ES_CREDENTIALS_SECRET`, `SLACK_CREDENTIALS_SECRET` and their
-  aliases) names the secret its store tier would read, the database, Elasticsearch and Slack
-  clients and helpers log a warning naming that secret and its source (`_warn_if_secret_ignored`
-  in `secrets_helper.py`). A secret name from config or the package default names no choice and
-  does not warn. `get_snowflake_credentials` resolves field by field and does not warn.
+  aliases) names the secret its store tier would read, every `BaseClient` subclass (the
+  database, Elasticsearch and Slack clients, and a consumer's own) and the `get_*_credentials`
+  helpers log a warning naming that secret and its source (`_warn_if_secret_ignored` in
+  `secrets_helper.py`). A secret named with `configure(...)` does not warn: the config keeps no
+  record of which secret names were set explicitly, so it cannot tell one from the package
+  default, and that limit, not a judgement that such a name is no choice, is why. The
+  [configuration guide](../getting-started/configuration.md#credential-resolution-precedence)
+  describes the warning for users. `get_snowflake_credentials` resolves field by field and does
+  not warn.
 - Secrets Manager stays the zero-config default in the Lambda runtime: moving from local env creds
   to the store needs no code change, only unsetting the env vars.
 - Explicit-over-remote is a deliberate trust choice. A caller passing a `credentials` dict is

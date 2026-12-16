@@ -284,8 +284,9 @@ def _warn_if_secret_ignored(
     it runs only when a name is in play, and if it raises, the warning is skipped
     (logged at debug), so a log-only path never fails credential resolution. That secret counts as named when the caller
     passed ``secret_name`` or when one of ``secret_env_vars`` (the variables that
-    path reads) holds it; a name from config or the package default names no choice
-    and does not warn. The message carries secret names only, never a credential value.
+    path reads) holds it. A name from config or the package default does not warn: the
+    config keeps no record of names set with configure(), so it cannot tell one from the
+    default. The message carries secret names only, never a credential value.
 
     Args:
         prefix: Credential prefix ("db", "es", "slack" or a client's own)
@@ -311,7 +312,8 @@ def _warn_if_secret_ignored(
     trigger = _ENV_CREDENTIAL_TRIGGERS.get(prefix, "environment variables")
     log.warning(
         f"Using {prefix} credentials from the environment ({trigger}) and ignoring secret "
-        f"{resolved_secret!r}, named by {source}. Unset the environment credentials to read the secret."
+        f"{resolved_secret!r}, named by {source}. Unset the environment credentials to read the secret, "
+        f"or stop naming it ({source}) if the environment credentials are intended."
     )
 
 
