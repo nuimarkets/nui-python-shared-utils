@@ -375,9 +375,18 @@ class TestWarnWhenNamedSecretUnread:
         get_secret.assert_not_called()
         assert self._warnings(caplog) == []
 
-    def test_factory_warns(self, complete_env, get_secret, caplog):
-        sc.create_snowflake_client(secret_name="named-secret").close()
-        assert len(self._warnings(caplog)) == 1
+    @pytest.mark.parametrize(
+        "factory, client_cls",
+        [
+            ("create_snowflake_client", "SnowflakeClient"),
+            ("create_async_snowflake_client", "AsyncSnowflakeClient"),
+        ],
+    )
+    def test_both_factories_warn(self, complete_env, get_secret, caplog, mocker, factory, client_cls):
+        mocker.patch.object(sc, client_cls)
+        getattr(sc, factory)(secret_name="named-secret")
+        (message,) = self._warnings(caplog)
+        assert "'named-secret'" in message
 
 
 # ---------------------------------------------------------------------------
