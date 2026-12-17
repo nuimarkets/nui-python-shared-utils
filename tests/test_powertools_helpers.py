@@ -339,9 +339,21 @@ class TestPowertoolsHandler:
         assert _cut_escaped("ab&amp;cd", 7) == "ab&amp;"
         assert _cut_escaped("ab&amp;cd", 9) == "ab&amp;cd"
 
+        # An emoji is two UTF-16 code units: measured that way, 1600 of them (1600 code
+        # points, 3200 units) are cut, and 1000 of them (2000 units) are not.
+        utf16 = lambda s: len(s.encode("utf-16-le")) // 2  # noqa: E731
+        cut = _alert_section_block("svc", "ValueError", "\U0001f525" * 1600, "fn")["text"]["text"]
+        assert utf16(cut) <= 3000
+        assert "… (truncated)`\nFunction: `fn`" in cut
+        kept = _alert_section_block("svc", "ValueError", "\U0001f525" * 1000, "fn")["text"]["text"]
+        assert "truncated" not in kept
+        assert kept.count("\U0001f525") == 1000
+
         # A service name alone over the limit still yields a block Slack accepts.
         block = _alert_section_block("s" * 4000, "ValueError", "detail", "fn")
         assert len(block["text"]["text"]) <= 3000
+        block = _alert_section_block("\U0001f525" * 4000, "ValueError", "detail", "fn")
+        assert len(block["text"]["text"].encode("utf-16-le")) // 2 <= 3000
         assert block["text"]["text"].endswith("… (truncated)")
 
     def test_graceful_slack_failure(self, monkeypatch):

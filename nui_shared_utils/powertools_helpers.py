@@ -160,6 +160,12 @@ _SECTION_TEXT_LIMIT = 3000
 _TRUNCATION_MARK = "… (truncated)"
 
 
+def _slack_len(text: str) -> int:
+    """Length in UTF-16 code units, which counts an emoji as 2: never under Slack's count
+    whether Slack counts code points or code units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _cut_escaped(text: str, length: int) -> str:
     """Cut mrkdwn-escaped ``text`` to at most ``length`` characters, never mid-entity."""
     text = text[: max(length, 0)]
@@ -183,13 +189,15 @@ def _alert_section_block(service: str, error_type: str, detail: str, function_na
     function line stay whole.
     """
     text = _alert_mrkdwn(service, error_type, detail, function_name)
-    overflow = len(text) - _SECTION_TEXT_LIMIT
+    # Cutting N code points removes at least N code units, so this lands within the limit.
+    overflow = _slack_len(text) - _SECTION_TEXT_LIMIT
     if overflow > 0:
         detail = _cut_escaped(detail, len(detail) - overflow - len(_TRUNCATION_MARK)) + _TRUNCATION_MARK
         text = _alert_mrkdwn(service, error_type, detail, function_name)
-    if len(text) > _SECTION_TEXT_LIMIT:
+    if _slack_len(text) > _SECTION_TEXT_LIMIT:
         # The other values alone are over the limit; a rejected block would lose the alert.
-        text = _cut_escaped(text, _SECTION_TEXT_LIMIT - len(_TRUNCATION_MARK)) + _TRUNCATION_MARK
+        # Halved, since a code point can be two code units.
+        text = _cut_escaped(text, (_SECTION_TEXT_LIMIT - len(_TRUNCATION_MARK)) // 2) + _TRUNCATION_MARK
     return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
 
 
