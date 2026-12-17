@@ -16,7 +16,7 @@ that contained them.
   region, log group) and no error. The escaped error now goes in a section block after the
   header, with `verbatim` set so a bare `@here` in an exception message is not a mention.
   The block's exception message is cut to keep the section within Slack's 3000-character
-  limit, measured in UTF-16 code units (never below Slack's count); `text` keeps it whole.
+  limit, counted in UTF-16 code units so an emoji counts as two; `text` keeps it whole.
 
 ## [4.1.0] - 2026-12-17
 
