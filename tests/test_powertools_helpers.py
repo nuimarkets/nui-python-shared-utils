@@ -364,7 +364,8 @@ class TestPowertoolsHandler:
         # A service name alone over the limit still yields a block Slack accepts.
         block = _alert_section_block("s" * 4000, "ValueError", "detail", "fn")
         assert len(block["text"]["text"]) <= 3000
-        block = _alert_section_block("\U0001f525" * 4000, "ValueError", "detail", "fn")
+        # 1600 emoji is under the limit in code points and over it in code units.
+        block = _alert_section_block("\U0001f525" * 1600, "ValueError", "detail", "fn")
         assert len(block["text"]["text"].encode("utf-16-le")) // 2 <= 3000
         assert block["text"]["text"].endswith("… (truncated)")
 
