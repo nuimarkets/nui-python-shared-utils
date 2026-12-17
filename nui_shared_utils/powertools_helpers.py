@@ -162,8 +162,9 @@ _TRUNCATION_MARK = "… (truncated)"
 
 def _slack_len(text: str) -> int:
     """Length in UTF-16 code units, which counts an emoji as 2: never under Slack's count
-    whether Slack counts code points or code units."""
-    return len(text.encode("utf-16-le")) // 2
+    whether Slack counts code points or code units. ``surrogatepass`` counts a lone
+    surrogate (from ``surrogateescape`` decoding) as one unit instead of raising."""
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
 
 def _cut_escaped(text: str, length: int) -> str:

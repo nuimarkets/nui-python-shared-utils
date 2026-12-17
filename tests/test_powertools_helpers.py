@@ -332,6 +332,13 @@ class TestPowertoolsHandler:
         assert "/aws/lambda/test-function" in blocks[0]["elements"][0]["text"]
         assert "Error: `KeyError: 'statementStatusUrl'`" in blocks[1]["text"]["text"]
 
+    def test_slack_alert_sent_for_message_with_lone_surrogate(self, monkeypatch):
+        """Bytes decoded with surrogateescape leave lone surrogates in the message; measuring
+        the section must not raise on them and drop the alert."""
+        kwargs = self._alert_call(monkeypatch, "svc", ValueError(b"bad \xff".decode("utf-8", "surrogateescape")))
+
+        assert "ValueError: bad \udcff" in kwargs["blocks"][0]["text"]["text"]
+
     def test_alert_section_block_cuts_mid_entity_and_oversized_context(self):
         from nui_shared_utils.powertools_helpers import _alert_section_block, _cut_escaped
 
