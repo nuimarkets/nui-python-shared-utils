@@ -335,6 +335,11 @@ class TestPowertoolsHandler:
     def test_slack_alert_sent_for_message_with_lone_surrogate(self, monkeypatch):
         """Bytes decoded with surrogateescape leave lone surrogates in the message; measuring
         the section must not raise on them and drop the alert."""
+        # A stub logger: writing the surrogate to a captured stream can raise first, which
+        # would end the alert path before the measurement this test is about.
+        stub_logger = MagicMock()
+        stub_logger.inject_lambda_context.side_effect = lambda func: func
+        monkeypatch.setattr("nui_shared_utils.powertools_helpers.get_powertools_logger", lambda *a, **k: stub_logger)
         kwargs = self._alert_call(monkeypatch, "svc", ValueError(b"bad \xff".decode("utf-8", "surrogateescape")))
 
         assert "ValueError: bad \udcff" in kwargs["blocks"][0]["text"]["text"]
