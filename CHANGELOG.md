@@ -8,6 +8,16 @@ that contained them.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `powertools_handler` Slack alert shows the error in the channel. The alert carried the
+  error only in `text`, and a message with blocks shows its blocks and keeps `text` as the
+  notification fallback, so the channel showed the context header (function, account,
+  region, log group) and no error. The escaped error now goes in a section block after the
+  header, with `verbatim` set so a bare `@here` in an exception message is not a mention.
+  The block's exception message is cut to keep the section within Slack's 3000-character
+  limit; `text` keeps it whole.
+
 ## [4.1.0] - 2026-12-17
 
 ### Added

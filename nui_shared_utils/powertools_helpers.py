@@ -155,6 +155,44 @@ def _is_sqs_event(event: Any) -> bool:
     return isinstance(first, dict) and first.get("eventSource") == "aws:sqs"
 
 
+# Slack rejects a section block whose text is longer than 3000 characters.
+_SECTION_TEXT_LIMIT = 3000
+_TRUNCATION_MARK = "… (truncated)"
+
+
+def _cut_escaped(text: str, length: int) -> str:
+    """Cut mrkdwn-escaped ``text`` to at most ``length`` characters, never mid-entity."""
+    text = text[: max(length, 0)]
+    amp = text.rfind("&")
+    if amp != -1 and ";" not in text[amp:]:
+        text = text[:amp]
+    return text
+
+
+def _alert_mrkdwn(service: str, error_type: str, detail: str, function_name: str) -> str:
+    """The alert's mrkdwn text, from values the caller has already escaped."""
+    return f"*Lambda Error: {service}*\n\nError: `{error_type}: {detail}`\nFunction: `{function_name}`"
+
+
+def _alert_section_block(service: str, error_type: str, detail: str, function_name: str) -> Dict[str, Any]:
+    """A section block holding the alert text, its detail cut to fit Slack's section limit.
+
+    Takes already-escaped values. ``verbatim`` stops Slack turning a bare ``@here`` or
+    ``@everyone`` in the text into a mention, which ``escape_mrkdwn`` alone does not
+    prevent in a block. Only the exception detail is cut, so the error type and the
+    function line stay whole.
+    """
+    text = _alert_mrkdwn(service, error_type, detail, function_name)
+    overflow = len(text) - _SECTION_TEXT_LIMIT
+    if overflow > 0:
+        detail = _cut_escaped(detail, len(detail) - overflow - len(_TRUNCATION_MARK)) + _TRUNCATION_MARK
+        text = _alert_mrkdwn(service, error_type, detail, function_name)
+    if len(text) > _SECTION_TEXT_LIMIT:
+        # The other values alone are over the limit; a rejected block would lose the alert.
+        text = _cut_escaped(text, _SECTION_TEXT_LIMIT - len(_TRUNCATION_MARK)) + _TRUNCATION_MARK
+    return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
+
+
 def powertools_handler(
     service_name: str,
     metrics_namespace: Optional[str] = None,
@@ -295,13 +333,20 @@ def powertools_handler(
                         from .slack_escape import escape_mrkdwn
 
                         function_name = context.function_name if hasattr(context, "function_name") else "unknown"
-                        error_message = f"*Lambda Error: {escape_mrkdwn(service_name)}*\n\n"
-                        error_message += f"Error: `{escape_mrkdwn(type(e).__name__)}: {escape_mrkdwn(e)}`\n"
-                        error_message += f"Function: `{escape_mrkdwn(function_name)}`"
+                        parts = (
+                            escape_mrkdwn(service_name),
+                            escape_mrkdwn(type(e).__name__),
+                            escape_mrkdwn(e),
+                            escape_mrkdwn(function_name),
+                        )
 
+                        # With blocks present Slack shows the blocks and uses text only as
+                        # the notification fallback, and send_message adds the context
+                        # header block, so the error has to be in a block of its own.
                         slack_client.send_message(
                             channel=slack_alert_channel,
-                            text=error_message,
+                            text=_alert_mrkdwn(*parts),
+                            blocks=[_alert_section_block(*parts)],
                         )
                     except Exception as slack_error:
                         logger.warning("Failed to send Slack alert: %s", slack_error)

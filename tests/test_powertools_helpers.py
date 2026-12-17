@@ -245,6 +245,104 @@ class TestPowertoolsHandler:
                 assert text.startswith("*Lambda Error: svc&lt;x&gt;*")
                 assert text.endswith("Function: `fn&lt;y&gt;`")
 
+    def _alert_call(self, monkeypatch, service_name, exc, function_name="test-function"):
+        """Run a handler that raises ``exc`` and return the send_message kwargs."""
+        monkeypatch.delenv("AWS_LAMBDA_RUNTIME_API", raising=False)
+        mock_slack_client = MagicMock()
+
+        with patch("nui_shared_utils.powertools_helpers.SLACK_CLIENT_AVAILABLE", True):
+            with patch("nui_shared_utils.powertools_helpers.SlackClient", return_value=mock_slack_client):
+                from nui_shared_utils.powertools_helpers import powertools_handler
+
+                @powertools_handler(service_name=service_name, slack_alert_channel="#errors")
+                def handler(event, context):
+                    raise exc
+
+                mock_context = MagicMock()
+                mock_context.function_name = function_name
+                handler({"test": "event"}, mock_context)
+
+        mock_slack_client.send_message.assert_called_once()
+        return mock_slack_client.send_message.call_args[1]
+
+    def test_slack_alert_puts_error_in_a_block(self, monkeypatch):
+        """Slack shows only the blocks when a message has them, and send_message adds a
+        context header block, so an error carried only in text= never shows."""
+        kwargs = self._alert_call(monkeypatch, "svc<x>", KeyError("<!here> @here 'statementStatusUrl'"), "fn<y>")
+
+        assert kwargs["text"].startswith("*Lambda Error: svc&lt;x&gt;*")
+        assert kwargs["blocks"] == [
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": kwargs["text"],
+                    "verbatim": True,
+                },
+            }
+        ]
+        block_text = kwargs["blocks"][0]["text"]["text"]
+        assert "&lt;!here&gt; @here 'statementStatusUrl'" in block_text
+        assert "<!" not in block_text
+        assert block_text.endswith("Function: `fn&lt;y&gt;`")
+
+    def test_slack_alert_block_cuts_long_error_to_section_limit(self, monkeypatch):
+        """A section's text is capped at 3000 characters and Slack rejects the whole
+        message past it, so a long error is cut in the block and kept whole in text=."""
+        kwargs = self._alert_call(monkeypatch, "svc", ValueError("a" * 2990 + "&" * 100))
+
+        block_text = kwargs["blocks"][0]["text"]["text"]
+        assert len(block_text) <= 3000
+        assert "… (truncated)`\nFunction: `test-function`" in block_text
+        assert block_text.startswith("*Lambda Error: svc*\n\nError: `ValueError: aaa")
+        # The cut lands on a whole entity, never inside "&amp;".
+        detail = block_text.split("ValueError: ", 1)[1].split("… (truncated)")[0]
+        assert detail.replace("&amp;", "").strip("a") == ""
+        assert len(kwargs["text"]) > 3000
+        assert "&amp;" * 100 in kwargs["text"]
+
+    def test_slack_alert_blocks_posted_hold_header_then_error(self, monkeypatch):
+        """Through the real SlackClient: the blocks chat.postMessage receives are the
+        context header followed by the error, which is what the channel shows."""
+        monkeypatch.delenv("AWS_LAMBDA_RUNTIME_API", raising=False)
+        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test-token")
+        monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "test-function")
+        monkeypatch.setenv("AWS_REGION", "ap-southeast-2")
+        monkeypatch.setenv("AWS_LAMBDA_LOG_GROUP_NAME", "/aws/lambda/test-function")
+
+        with patch("nui_shared_utils.slack_client.WebClient") as mock_webclient:
+            web = mock_webclient.return_value
+            web.chat_postMessage.return_value = {"ok": True, "ts": "1.1", "channel": "C1"}
+
+            from nui_shared_utils.powertools_helpers import powertools_handler
+
+            @powertools_handler(service_name="svc", slack_alert_channel="#errors")
+            def handler(event, context):
+                raise KeyError("statementStatusUrl")
+
+            mock_context = MagicMock()
+            mock_context.function_name = "test-function"
+            mock_context.invoked_function_arn = "arn:aws:lambda:ap-southeast-2:123456789012:function:test-function"
+            handler({"test": "event"}, mock_context)
+
+        web.chat_postMessage.assert_called_once()
+        blocks = web.chat_postMessage.call_args[1]["blocks"]
+        assert [b["type"] for b in blocks] == ["context", "section"]
+        assert "/aws/lambda/test-function" in blocks[0]["elements"][0]["text"]
+        assert "Error: `KeyError: 'statementStatusUrl'`" in blocks[1]["text"]["text"]
+
+    def test_alert_section_block_cuts_mid_entity_and_oversized_context(self):
+        from nui_shared_utils.powertools_helpers import _alert_section_block, _cut_escaped
+
+        assert _cut_escaped("ab&amp;cd", 5) == "ab"
+        assert _cut_escaped("ab&amp;cd", 7) == "ab&amp;"
+        assert _cut_escaped("ab&amp;cd", 9) == "ab&amp;cd"
+
+        # A service name alone over the limit still yields a block Slack accepts.
+        block = _alert_section_block("s" * 4000, "ValueError", "detail", "fn")
+        assert len(block["text"]["text"]) <= 3000
+        assert block["text"]["text"].endswith("… (truncated)")
+
     def test_graceful_slack_failure(self, monkeypatch):
         """Test decorator handles Slack client failures gracefully"""
         monkeypatch.delenv("AWS_LAMBDA_RUNTIME_API", raising=False)
