@@ -296,11 +296,11 @@ def handler(event, context):
     return {"statusCode": 200}
 ```
 
-The alert is the client's context header (function, account, region, log group) followed by
-a section holding the service name, the exception type and message, and the function name,
-each escaped so text from the exception shows as typed. An exception message too long for
-one Slack section (3000 characters) is cut in the section and kept whole in the message's
-notification text.
+The alert is the client's context header (inside Lambda: function, account, region, log group)
+followed by a section holding the service name, the exception type and message, and the
+function name, each escaped so text from the exception shows as typed. An exception message
+that would push the section past Slack's 3000-character limit, counted in UTF-16 code units,
+is cut in the section and kept whole in the message's notification text.
 
 ### Complete Example (All Features)
 
