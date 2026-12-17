@@ -126,6 +126,43 @@ def _env_private_key() -> Optional[bytes]:
     return None
 
 
+def _warn_if_secret_unread(
+    secret_name: Optional[str],
+    *,
+    account: Optional[str],
+    user: Optional[str],
+    private_key: Optional[Union[bytes, str]],
+) -> None:
+    """Warn when environment variables completed the credentials, so a named secret was never read.
+
+    Takes the caller's explicit arguments: a field they left out came from the
+    environment. With all three passed explicitly nothing did, and the call that named
+    the secret also chose what to use instead of it, so that case stays silent, as an
+    explicit ``credentials`` dict does on the other clients.
+    """
+    from_env = []
+    if not account:
+        from_env.append("SNOWFLAKE_ACCOUNT")
+    if not user:
+        from_env.append("SNOWFLAKE_USER")
+    if private_key is None:
+        # Both when both are set: the path takes over once the inline key is unset, so
+        # naming only the one that won would not get the secret read.
+        from_env += [var for var in ("SNOWFLAKE_PRIVATE_KEY", "SNOWFLAKE_PRIVATE_KEY_PATH") if os.environ.get(var)]
+    if not from_env:
+        return
+
+    from .secrets_helper import _warn_if_secret_ignored
+
+    _warn_if_secret_ignored(
+        "snowflake",
+        secret_name,
+        lambda: _resolve_secret_name(secret_name),
+        ("SNOWFLAKE_CREDENTIALS_SECRET",),
+        trigger=" + ".join(from_env),
+    )
+
+
 def get_snowflake_credentials(
     secret_name: Optional[str] = None,
     *,
@@ -152,7 +189,9 @@ def get_snowflake_credentials(
       never silently paired with a stale env/secret passphrase.
 
     Secrets Manager is only contacted when ``account``, ``user`` or the key is
-    still unresolved after the explicit/env tiers.
+    still unresolved after the explicit/env tiers. When environment variables are
+    what left nothing unresolved, a secret named by ``secret_name`` or
+    ``SNOWFLAKE_CREDENTIALS_SECRET`` goes unread and a warning names it.
 
     Returns a dict with ``account``, ``user``, ``private_key`` (bytes) and
     ``private_key_passphrase`` keys.
@@ -178,7 +217,8 @@ def get_snowflake_credentials(
             resolved_passphrase = private_key_passphrase  # may be filled from secret
 
     # Contact Secrets Manager only for what is still missing.
-    if not (resolved_account and resolved_user and resolved_key is not None):
+    secret_read = not (resolved_account and resolved_user and resolved_key is not None)
+    if secret_read:
         from .secrets_helper import get_secret
 
         resolved_name = _resolve_secret_name(secret_name)
@@ -210,6 +250,9 @@ def get_snowflake_credentials(
         # slip past the missing-field check above (which only runs in the secret
         # branch). Fail clearly here regardless of the key's source.
         raise ValueError("a non-empty private_key is required")
+
+    if not secret_read:
+        _warn_if_secret_unread(secret_name, account=account, user=user, private_key=private_key)
 
     return {
         "account": resolved_account,

@@ -32,6 +32,8 @@ the secret it would otherwise read, so leftover env credentials (a local `.env`,
 silently replace it. A secret named only with `configure(...)` does not warn, because the config
 cannot tell a name set that way from the package default. To read the named secret, unset the env
 credentials; if the env credentials are the ones you want, stop naming the secret.
+`get_snowflake_credentials` fills each field separately and warns only when the environment left the
+secret nothing to fill: see [Snowflake integration](../guides/snowflake-integration.md#credential-resolution).
 
 The Elasticsearch host resolves as: the client's `host` argument, then `ES_HOST` (or
 `ELASTICSEARCH_HOST`), then an explicit config host set with `nui.configure(es_host=...)`,
