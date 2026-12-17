@@ -289,7 +289,8 @@ class TestPowertoolsHandler:
     def test_slack_alert_block_cuts_long_error_to_section_limit(self, monkeypatch):
         """A section's text is capped at 3000 characters and Slack rejects the whole
         message past it, so a long error is cut in the block and kept whole in text=."""
-        kwargs = self._alert_call(monkeypatch, "svc", ValueError("a" * 2990 + "&" * 100))
+        # Sized so the cut point falls inside the first "&amp;": a raw slice would leave "&a".
+        kwargs = self._alert_call(monkeypatch, "svc", ValueError("a" * 2917 + "&" * 100))
 
         block_text = kwargs["blocks"][0]["text"]["text"]
         assert len(block_text) <= 3000
