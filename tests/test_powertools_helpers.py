@@ -361,13 +361,17 @@ class TestPowertoolsHandler:
         assert "truncated" not in kept
         assert kept.count("\U0001f525") == 1000
 
-        # A service name alone over the limit still yields a block Slack accepts.
-        block = _alert_section_block("s" * 4000, "ValueError", "detail", "fn")
-        assert len(block["text"]["text"]) <= 3000
+        # An oversized service name is cut and the error fields stay whole.
+        for service in ("s" * 4000, "\U0001f525" * 1600):
+            text = _alert_section_block(service, "ValueError", "detail", "fn")["text"]["text"]
+            assert utf16(text) <= 3000
+            assert "… (truncated)*" in text
+            assert text.endswith("Error: `ValueError: detail`\nFunction: `fn`")
+        # A function name alone over the limit still yields a block Slack accepts.
         # 1600 emoji is under the limit in code points and over it in code units.
-        block = _alert_section_block("\U0001f525" * 1600, "ValueError", "detail", "fn")
-        assert len(block["text"]["text"].encode("utf-16-le")) // 2 <= 3000
-        assert block["text"]["text"].endswith("… (truncated)")
+        text = _alert_section_block("svc", "ValueError", "detail", "\U0001f525" * 1600)["text"]["text"]
+        assert utf16(text) <= 3000
+        assert text.endswith("… (truncated)")
 
     def test_graceful_slack_failure(self, monkeypatch):
         """Test decorator handles Slack client failures gracefully"""

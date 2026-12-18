@@ -158,6 +158,8 @@ def _is_sqs_event(event: Any) -> bool:
 # Slack rejects a section block whose text is longer than 3000 characters.
 _SECTION_TEXT_LIMIT = 3000
 _TRUNCATION_MARK = "… (truncated)"
+# The service name is set by the developer; past this it is cut so the error fields fit.
+_SERVICE_TEXT_LIMIT = 200
 
 
 def _slack_len(text: str) -> int:
@@ -186,9 +188,12 @@ def _alert_section_block(service: str, error_type: str, detail: str, function_na
 
     Takes already-escaped values. ``verbatim`` stops Slack turning a bare ``@here`` or
     ``@everyone`` in the text into a mention, which ``escape_mrkdwn`` alone does not
-    prevent in a block. Only the exception detail is cut, so the error type and the
-    function line stay whole.
+    prevent in a block. A service name past ``_SERVICE_TEXT_LIMIT`` characters is cut,
+    then the exception detail, so the error type and the function line stay whole; only
+    an error type or function name too long to fit on its own cuts the whole text.
     """
+    if len(service) > _SERVICE_TEXT_LIMIT:
+        service = _cut_escaped(service, _SERVICE_TEXT_LIMIT) + _TRUNCATION_MARK
     text = _alert_mrkdwn(service, error_type, detail, function_name)
     # Cutting N code points removes at least N code units, so this lands within the limit.
     overflow = _slack_len(text) - _SECTION_TEXT_LIMIT
