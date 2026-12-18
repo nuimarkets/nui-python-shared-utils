@@ -190,7 +190,7 @@ def _alert_section_block(service: str, error_type: str, detail: str, function_na
     ``@everyone`` in the text into a mention, which ``escape_mrkdwn`` alone does not
     prevent in a block. A service name past ``_SERVICE_TEXT_LIMIT`` characters is cut,
     then the exception detail, so the error type and the function line stay whole; only
-    an error type or function name too long to fit on its own cuts the whole text.
+    an error type and function name too long to fit beside the rest cut the whole text.
     """
     if len(service) > _SERVICE_TEXT_LIMIT:
         service = _cut_escaped(service, _SERVICE_TEXT_LIMIT) + _TRUNCATION_MARK
