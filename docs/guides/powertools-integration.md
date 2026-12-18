@@ -296,6 +296,15 @@ def handler(event, context):
     return {"statusCode": 200}
 ```
 
+The alert is the client's context header (inside Lambda: function, account, region, log group)
+followed by a section holding the service name, the exception type and message, and the
+function name. Each is escaped with `escape_mrkdwn`, so `<!here>`, `<@U123>` or a link in an
+exception message shows as typed, and the section sets `"verbatim": true`, so a bare `@here`
+is not a mention. Other markdown still formats: a backtick in the message ends the code span
+around it, and `*`, `_` or `~` after it format. An exception message
+that would push the section past Slack's 3000-character limit, counted in UTF-16 code units,
+is cut in the section and kept whole in the message's notification text.
+
 ### Complete Example (All Features)
 
 ```python
