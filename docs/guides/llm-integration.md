@@ -89,7 +89,9 @@ and returns the input; it does no validation or coercion itself. Setting
 `"strict": True` on the tool definition, beside `name` and `input_schema`, makes
 the API hold the tool input to that schema. Strict mode supports a subset of JSON
 Schema, so you still own the checks it cannot express (a number's range, say) and
-any coercion.
+any coercion. Validate enum values as well: strict mode can return an enum value
+in a different capitalisation from the schema's, so normalise case before you
+match it.
 
 **Pick a model that accepts forced tool use.** Claude Opus 5.5, Sonnet 5.5,
 Fable 5.1 and 5.2, and Mythos 5.1 and 5.2 reject it with a 400 error
