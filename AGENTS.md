@@ -346,7 +346,7 @@ setuptools-scm, configured in `pyproject.toml`; the package follows semantic ver
 
 ### PyPI Publishing
 
-The package is published to PyPI as `nui-python-shared-utils`. The old name `nui-lambda-shared-utils` is a redirect package that depends on `nui-python-shared-utils`.
+The package is published to PyPI as `nui-python-shared-utils`. The old name, `nui-lambda-shared-utils`, stays on PyPI at 2.0.0 as a redirect that depends on it. It gets no further releases and its source is not in this repository.
 
 ### CLI Tools
 

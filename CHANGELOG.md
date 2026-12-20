@@ -19,6 +19,11 @@ that contained them.
   the section within Slack's 3000-character limit, counted in UTF-16 code units so an emoji
   counts as two; `text` keeps them whole.
 
+### Removed
+
+- The source of the `nui-lambda-shared-utils` redirect distribution (`redirect/`). The published
+  2.0.0 stays on PyPI and keeps resolving to `nui-python-shared-utils`; it gets no further releases.
+
 ## [4.1.0] - 2026-12-17
 
 ### Added
