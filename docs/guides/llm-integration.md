@@ -7,8 +7,7 @@ parsed result.
 
 It is deliberately thin. Prompts, tool schemas, model ids, and any
 domain-specific processing of the result stay in your code. The helper owns auth,
-the call shape, and result extraction, the parts that were being copy-pasted
-across repos.
+the call shape, and result extraction.
 
 Install the optional extra:
 
@@ -76,6 +75,10 @@ access. `region` sets `aws_region`; it falls back to `AWS_REGION` /
 client = build_anthropic_client(mode="bedrock", region="us-east-1")
 ```
 
+Bedrock takes its own model ids, not the API's: pass an inference profile id such
+as `global.anthropic.claude-haiku-4-5-20251001-v1:0`
+([Bedrock model ids](https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy#api-model-ids)).
+
 ## Forced Tool-Use: `call_tool`
 
 `call_tool(client, *, tool, prompt, model, max_tokens, system=None) -> dict | None`
@@ -83,9 +86,17 @@ client = build_anthropic_client(mode="bedrock", region="us-east-1")
 Forces the model to answer through the named tool (`tool_choice` of type `tool`)
 and returns that tool's `tool_use.input` dict. The helper only forces the call
 and returns the input; it does no validation or coercion itself. Setting
-`"strict": True` on your tool's `input_schema` asks the API to constrain the tool
-input to that schema, but you still own validating and coercing the returned dict
-(value ranges, enum membership, types) in your code.
+`"strict": True` on the tool definition, beside `name` and `input_schema`, makes
+the API hold the tool input to that schema. Strict mode supports a subset of JSON
+Schema, so you still own the checks it cannot express (a number's range, say) and
+any coercion.
+
+**Pick a model that accepts forced tool use.** Claude Opus 5.5, Sonnet 5.5,
+Fable 5.1 and 5.2, and Mythos 5.1 and 5.2 reject it with a 400 error
+([Forcing tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use)).
+`call_tool` treats that like any other model error, so on those models it logs a
+warning and returns `None` on every call. If a model change makes every result
+`None`, check the log for that 400 first.
 
 ```python
 from nui_shared_utils import build_anthropic_client, call_tool
@@ -131,14 +142,15 @@ else:
 `call_tool` is best-effort and **never raises** on a model or network failure. It
 logs a warning and returns `None` when:
 
-- `client.messages.create` raises any exception (transport, timeout, rate-limit, etc.),
+- `client.messages.create` raises any exception (transport, timeout, rate-limit, or
+  a 400 for a model that does not accept forced tool use),
 - the response has no `tool_use` block for the named tool,
 - the tool's `input` is not an object,
 - the tool definition is not a dict or has no `name`.
 
 This matches the dominant Lambda pattern: a single item failing to enrich must
-not abort the batch. If a caller genuinely needs the exception (rather than a
-`None`-check), that is a deliberate future addition, not the default.
+not abort the batch. There is no option to raise instead: a caller that needs the
+exception calls `client.messages.create` itself.
 
 ## Text Calls: `call_text`
 
@@ -157,7 +169,7 @@ client = build_anthropic_client(mode="bedrock", region="us-east-1")
 out = call_text(
     client,
     prompt="Summarize this PDF extract in two sentences:\n\n" + extract,
-    model="claude-haiku-4-5",
+    model="global.anthropic.claude-haiku-4-5-20251001-v1:0",  # a Bedrock id
     max_tokens=512,
 )
 print(out["text"])
