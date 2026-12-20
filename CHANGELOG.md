@@ -269,8 +269,9 @@ This patch release includes a breaking credential-resolution change.
 
 ### Changed
 
-- **BREAKING**: require Python 3.10 or newer in both the main package and the legacy
-  redirect package. Python 3.9 is no longer supported or included in CI test matrices.
+- **BREAKING**: require Python 3.10 or newer. Python 3.9 is no longer supported or included
+  in CI test matrices. The legacy redirect's source was raised to match, but no redirect
+  release carried it: the published `nui-lambda-shared-utils` 2.0.0 still declares Python 3.9.
 
 ### Fixed
 
