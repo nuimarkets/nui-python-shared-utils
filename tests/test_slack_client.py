@@ -1154,8 +1154,6 @@ class TestLambdaContextHeader:
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
 
-        # Mock STS to simulate that we can't get account info when not in Lambda
-
         slack = SlackClient(secret_name="test-secret")
         result = slack.send_message(
             "C123", "Test message", blocks=[{"type": "section", "text": {"type": "mrkdwn", "text": "Original block"}}]
@@ -1179,8 +1177,6 @@ class TestLambdaContextHeader:
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
 
-        # Mock STS
-
         slack = SlackClient(secret_name="test-secret")
         result = slack.send_message("C123", "Test message", include_lambda_header=False)
 
@@ -1199,8 +1195,6 @@ class TestLambdaContextHeader:
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock STS
 
         slack = SlackClient(secret_name="test-secret")
         result = slack.send_thread_reply("C123", "1234567890.123456", "Reply")
@@ -1603,12 +1597,12 @@ account_names:
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "AWS_REGION": "eu-west-1"})
     def test_construction_makes_no_aws_client(self, _mock_webclient):
         """In a Lambda, a client given its credentials starts no AWS call, which its role may not allow."""
-        with patch("boto3.session.Session") as session, patch("boto3.client") as client:
+        # Every boto3 client and resource, however it is made, goes through this call.
+        with patch("botocore.session.Session.create_client") as create_client:
             slack = SlackClient(credentials={"bot_token": "xoxb-test-token"})
 
         assert slack._lambda_context["function_name"] == "test-function"
-        session.assert_not_called()
-        client.assert_not_called()
+        create_client.assert_not_called()
 
 
 class TestSlackCredentialResolution:
