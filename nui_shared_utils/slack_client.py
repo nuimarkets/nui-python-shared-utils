@@ -21,7 +21,7 @@ except ImportError:
 
 from .base_client import BaseClient, ServiceHealthMixin
 from .secrets_helper import _normalise_slack_secret, _slack_credentials_from_env
-from .utils import create_aws_client, handle_client_errors
+from .utils import handle_client_errors
 from .lambda_helpers import _handler_context, get_lambda_environment_info
 
 log = logging.getLogger(__name__)
@@ -296,7 +296,7 @@ class SlackClient(BaseClient, ServiceHealthMixin):
 
     def _collect_lambda_context(self) -> Dict[str, str]:
         """
-        Collect Lambda runtime context with AWS client integration.
+        Collect Lambda runtime context from the environment and bundle, with no AWS call.
 
         Returns:
             Dictionary containing Lambda and AWS context
@@ -326,47 +326,9 @@ class SlackClient(BaseClient, ServiceHealthMixin):
             }
         )
 
-        # Get deployment info
-        context["deploy_time"] = self._get_deployment_age()
         context["deploy_config_type"] = self._detect_config_type()
 
         return context
-
-    def _get_deployment_age(self) -> str:
-        """
-        Get Lambda function deployment age using AWS client factory.
-
-        Returns:
-            Human-friendly age string
-        """
-        try:
-            function_name = self._lambda_context.get("function_name")
-            if function_name == "Unknown":
-                return "Unknown"
-
-            lambda_client = create_aws_client("lambda")
-            response = lambda_client.get_function(FunctionName=function_name)
-            last_modified = response["Configuration"].get("LastModified")
-
-            if last_modified:
-                dt = datetime.fromisoformat(last_modified.replace("+0000", "+00:00"))
-                now = datetime.now(dt.tzinfo)
-                age = now - dt
-
-                if age.total_seconds() < 60:
-                    return f"{int(age.total_seconds())}s ago"
-                elif age.total_seconds() < 3600:
-                    return f"{int(age.total_seconds() / 60)}m ago"
-                elif age.total_seconds() < 86400:
-                    return f"{int(age.total_seconds() / 3600)}h ago"
-                else:
-                    return f"{int(age.total_seconds() / 86400)}d ago"
-
-            return "Unknown"
-
-        except Exception as e:
-            log.debug(f"Could not fetch deployment time: {e}")
-            return "Unknown"
 
     def _detect_config_type(self) -> str:
         """
