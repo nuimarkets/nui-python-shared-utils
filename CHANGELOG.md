@@ -19,6 +19,13 @@ that contained them.
   the section within Slack's 3000-character limit, counted in UTF-16 code units so an emoji
   counts as two; `text` keeps them whole.
 
+### Removed
+
+- `SlackClient` no longer looks up the function's deployment age. The lookup read the context
+  before it was assigned, so it always gave `"Unknown"`, and no message showed it. With it go
+  the `deploy_time` key of the private `_lambda_context` and `_get_deployment_age()`. Messages
+  are unchanged, and constructing a client still needs no `lambda:GetFunction` permission.
+
 ## [4.1.0] - 2026-12-17
 
 ### Added
