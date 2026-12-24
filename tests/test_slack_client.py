@@ -313,15 +313,11 @@ class TestPostMessage:
         with pytest.raises(Exception, match="Network error"):
             slack.post_message("C123", "Test message", include_lambda_header=False)
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_includes_the_standard_header(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_includes_the_standard_header(self, mock_webclient, mock_get_secret):
         """Header parity with send_message is why consumers can stop hand-rolling it."""
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.return_value = {"Account": "123456789012"}
         slack, mock_client = self._client(mock_webclient, mock_get_secret)
 
         slack.post_message(
@@ -333,15 +329,11 @@ class TestPostMessage:
         assert blocks[0]["type"] == "context"
         assert blocks[1]["text"]["text"] == "Original block"
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_header_can_be_disabled(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_header_can_be_disabled(self, mock_webclient, mock_get_secret):
         """Callers that head their own messages post with the header off."""
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.return_value = {"Account": "123456789012"}
         slack, mock_client = self._client(mock_webclient, mock_get_secret)
 
         slack.post_message("C123", "Test message", include_lambda_header=False)
@@ -372,20 +364,16 @@ class TestPostMessage:
         assert "unfurl_links" not in kwargs
         assert "unfurl_media" not in kwargs
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_payload_matches_send_message_exactly(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_payload_matches_send_message_exactly(self, mock_webclient, mock_get_secret):
         """The two methods differ in what they return, in nothing else.
 
         This is the test that fails if a later change touches one path and not
         the other, which is the drift that made consumers hand-roll the call in
         the first place.
         """
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.return_value = {"Account": "123456789012"}
         slack, mock_client = self._client(mock_webclient, mock_get_secret)
 
         args = dict(
@@ -413,19 +401,15 @@ class TestPostMessage:
         assert send_kwargs["unfurl_links"] is False
         assert post_kwargs == send_kwargs
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {}, clear=True)
-    def test_payload_matches_send_message_on_the_local_header_path(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_payload_matches_send_message_on_the_local_header_path(self, mock_webclient, mock_get_secret):
         """Parity again outside Lambda, where a different header builder runs.
 
         The local header embeds a wall-clock minute, so the two calls are pinned
         to one instant rather than compared across a possible minute rollover.
         """
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.side_effect = Exception("Not authenticated")
         slack, mock_client = self._client(mock_webclient, mock_get_secret)
 
         args = dict(channel="C123", text="Test message", blocks=[{"type": "section", "text": {"type": "mrkdwn"}}])
@@ -525,15 +509,11 @@ class TestPostThreadReply:
 
         assert slack.send_thread_reply("C123", "111.1", "Reply") is False
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_payload_matches_send_thread_reply(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_payload_matches_send_thread_reply(self, mock_webclient, mock_get_secret):
         """The pair differs in what it returns and in nothing else."""
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.return_value = {"Account": "123456789012"}
         slack, mock_client = self._client(mock_webclient, mock_get_secret)
 
         args = dict(
@@ -929,7 +909,6 @@ class TestLambdaContextHeader:
         for key, value in expected_parts.items():
             assert value in header_text, f"{failure_msg}Missing {key}: {value}"
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
@@ -944,18 +923,13 @@ class TestLambdaContextHeader:
             "AWS_EXECUTION_ENV": "AWS_Lambda_python3.10",
         },
     )
-    def test_lambda_header_connect_production(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_lambda_header_connect_production(self, mock_webclient, mock_get_secret):
         """Test Lambda header generation for Production."""
         # Setup mocks
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock Lambda client for deployment time
-        mock_lambda = Mock()
-        mock_boto3.return_value = mock_lambda
-        mock_lambda.get_function.return_value = {"Configuration": {"LastModified": "2023-11-15T10:30:45.123+0000"}}
 
         # Mock config file check
         with patch("os.path.exists") as mock_exists:
@@ -996,7 +970,6 @@ class TestLambdaContextHeader:
                 },
             )
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
@@ -1007,18 +980,13 @@ class TestLambdaContextHeader:
             "STAGE": "dev",
         },
     )
-    def test_lambda_header_nui_development(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_lambda_header_nui_development(self, mock_webclient, mock_get_secret):
         """Test Lambda header generation for Development."""
         # Setup mocks
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock Lambda client - deployment time fails
-        mock_lambda = Mock()
-        mock_boto3.return_value = mock_lambda
-        mock_lambda.get_function.side_effect = Exception("Access denied")
 
         # Mock config file check
         with patch("os.path.exists") as mock_exists:
@@ -1057,7 +1025,6 @@ class TestLambdaContextHeader:
                 },
             )
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
@@ -1068,20 +1035,13 @@ class TestLambdaContextHeader:
             "STAGE": "prod",
         },
     )
-    def test_custom_service_name_in_header(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_custom_service_name_in_header(self, mock_webclient, mock_get_secret):
         """Service name parameter overrides function name in header."""
         # Setup mocks
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock Lambda client
-        mock_lambda = Mock()
-        mock_boto3.return_value = mock_lambda
-        mock_lambda.get_function.return_value = {
-            "Configuration": {"FunctionName": "connect-prod-long-service-name-12345"}
-        }
 
         # Mock config file check
         with patch("os.path.exists") as mock_exists:
@@ -1127,7 +1087,6 @@ class TestLambdaContextHeader:
                 },
             )
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
@@ -1138,18 +1097,13 @@ class TestLambdaContextHeader:
             "STAGE": "prod",
         },
     )
-    def test_missing_service_name_uses_function_name(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_missing_service_name_uses_function_name(self, mock_webclient, mock_get_secret):
         """Without service_name, falls back to function name."""
         # Setup mocks
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock Lambda client
-        mock_lambda = Mock()
-        mock_boto3.return_value = mock_lambda
-        mock_lambda.get_function.return_value = {"Configuration": {"FunctionName": "test-function"}}
 
         # Mock config file check
         with patch("os.path.exists") as mock_exists:
@@ -1190,21 +1144,15 @@ class TestLambdaContextHeader:
                 },
             )
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {})  # No Lambda environment variables
-    def test_lambda_header_not_in_lambda(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_lambda_header_not_in_lambda(self, mock_webclient, mock_get_secret):
         """Test that Lambda header is not included when not running in Lambda."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock STS to simulate that we can't get account info when not in Lambda
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.side_effect = Exception("Not authenticated")
 
         slack = SlackClient(secret_name="test-secret")
         result = slack.send_message(
@@ -1219,21 +1167,15 @@ class TestLambdaContextHeader:
         assert blocks[0]["type"] == "context"  # First block is header
         assert blocks[1]["text"]["text"] == "Original block"  # Second block is original
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_lambda_header_can_be_disabled(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_lambda_header_can_be_disabled(self, mock_webclient, mock_get_secret):
         """Test that Lambda header can be disabled."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock STS
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.return_value = {"Account": "123456789012"}
 
         slack = SlackClient(secret_name="test-secret")
         result = slack.send_message("C123", "Test message", include_lambda_header=False)
@@ -1244,21 +1186,15 @@ class TestLambdaContextHeader:
 
         assert blocks is None  # No blocks added
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_thread_reply_no_header_by_default(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_thread_reply_no_header_by_default(self, mock_webclient, mock_get_secret):
         """Test that thread replies don't include header by default."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
         mock_webclient.return_value = mock_client
         mock_client.chat_postMessage.return_value = {"ok": True, "ts": "123"}
-
-        # Mock STS
-        mock_sts = Mock()
-        mock_boto3.return_value = mock_sts
-        mock_sts.get_caller_identity.return_value = {"Account": "123456789012"}
 
         slack = SlackClient(secret_name="test-secret")
         result = slack.send_thread_reply("C123", "1234567890.123456", "Reply")
@@ -1269,11 +1205,10 @@ class TestLambdaContextHeader:
 
         assert blocks is None
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "STAGE": "prod"})
-    def test_unknown_account_id_handling(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_unknown_account_id_handling(self, mock_webclient, mock_get_secret):
         """Test handling of unknown AWS account IDs."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
@@ -1297,14 +1232,13 @@ class TestLambdaContextHeader:
 
         assert "Unknown (999999999999)" in header_text
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
         os.environ,
         {"AWS_LAMBDA_FUNCTION_NAME": "dev-test-function", "STAGE": "dev", "AWS_REGION": "eu-west-1"},  # Dev stage
     )
-    def test_stage_mismatch_shown_in_header(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_stage_mismatch_shown_in_header(self, mock_webclient, mock_get_secret):
         """Test that header shows account name regardless of stage env var."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
@@ -1347,7 +1281,6 @@ class TestUnknownAccountWarning:
         monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "test-function")
         monkeypatch.setenv("AWS_REGION", "eu-west-1")
         monkeypatch.setattr(SlackClient, "_create_service_client", lambda self: Mock())
-        monkeypatch.setattr(SlackClient, "_get_deployment_age", lambda self: "Unknown")
         return lambda: SlackClient(credentials={"bot_token": "xoxb-test-token"})
 
     def _warnings(self, caplog):
@@ -1397,11 +1330,10 @@ class TestUnknownAccountWarning:
 class TestAccountNameConsistency:
     """Tests to ensure account name mappings are consistent across functions."""
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(os.environ, {})  # No Lambda environment variables
-    def test_centralized_account_mappings(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_centralized_account_mappings(self, mock_webclient, mock_get_secret):
         """Test that both lambda context and local header use the same account mappings."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
@@ -1447,7 +1379,6 @@ class TestAccountNameConsistency:
         assert "043836023178" not in DEFAULT_ACCOUNT_NAMES
         assert "036220212417" not in DEFAULT_ACCOUNT_NAMES
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
@@ -1458,7 +1389,7 @@ class TestAccountNameConsistency:
             "AWS_REGION": "us-east-1",
         },
     )
-    def test_custom_account_names_via_dict(self, mock_webclient, mock_get_secret, mock_boto3):
+    def test_custom_account_names_via_dict(self, mock_webclient, mock_get_secret):
         """Test that clients can provide custom account name mappings via dict."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
@@ -1485,7 +1416,6 @@ class TestAccountNameConsistency:
         assert "MyCustomAccount" in header_text
         assert "(999888777666)" in header_text
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch.dict(
@@ -1496,7 +1426,7 @@ class TestAccountNameConsistency:
             "AWS_REGION": "eu-central-1",
         },
     )
-    def test_custom_account_names_via_yaml(self, mock_webclient, mock_get_secret, mock_boto3, tmp_path):
+    def test_custom_account_names_via_yaml(self, mock_webclient, mock_get_secret, tmp_path):
         """Test that clients can provide custom account name mappings via YAML config."""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_client = Mock()
@@ -1645,12 +1575,11 @@ account_names:
         # Should fall back to defaults due to type validation failure
         assert slack._lambda_context["aws_account_name"] == "Production"
 
-    @patch("nui_shared_utils.slack_client.create_aws_client")
     @patch("nui_shared_utils.base_client.get_secret")
     @patch("nui_shared_utils.slack_client.WebClient")
     @patch("nui_shared_utils.slack_client.get_lambda_environment_info")
     @patch.dict(os.environ, {})
-    def test_uses_shared_lambda_environment_helper(self, mock_env_info, _mock_webclient, mock_get_secret, _mock_boto3):
+    def test_uses_shared_lambda_environment_helper(self, mock_env_info, _mock_webclient, mock_get_secret):
         """Verify SlackClient delegates to get_lambda_environment_info"""
         mock_get_secret.return_value = {"bot_token": "xoxb-test-token"}
         mock_env_info.return_value = {
@@ -1663,6 +1592,17 @@ account_names:
         }
         SlackClient(secret_name="test-secret")  # noqa: S106
         mock_env_info.assert_called_once()
+
+    @patch("nui_shared_utils.slack_client.WebClient")
+    @patch.dict(os.environ, {"AWS_LAMBDA_FUNCTION_NAME": "test-function", "AWS_REGION": "eu-west-1"})
+    def test_construction_makes_no_aws_client(self, _mock_webclient):
+        """In a Lambda, a client given its credentials starts no AWS call, which its role may not allow."""
+        # Every boto3 client and resource, however it is made, goes through this call.
+        with patch("botocore.session.Session.create_client") as create_client:
+            slack = SlackClient(credentials={"bot_token": "xoxb-test-token"})
+
+        assert slack._lambda_context["function_name"] == "test-function"
+        create_client.assert_not_called()
 
 
 class TestSlackCredentialResolution:

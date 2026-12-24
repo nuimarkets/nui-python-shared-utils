@@ -313,7 +313,6 @@ class SlackClient(BaseClient, ServiceHealthMixin):
     "aws_account_id": str,
     "aws_account_arn": str,
     "aws_account_name": str,
-    "deploy_time": str,               # Human-readable age (e.g., "2h ago")
     "deploy_config_type": str         # "lambda-deploy v3.0+" | "serverless.yml" | "Unknown"
 }
 ```
