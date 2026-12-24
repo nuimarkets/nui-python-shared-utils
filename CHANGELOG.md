@@ -21,6 +21,8 @@ that contained them.
 
 ### Removed
 
+- The source of the `nui-lambda-shared-utils` redirect distribution (`redirect/`). The published
+  2.0.0 stays on PyPI and keeps resolving to `nui-python-shared-utils`; it gets no further releases.
 - `SlackClient` no longer looks up the function's deployment age. The lookup read the context
   before it was assigned, so it always gave `"Unknown"`, and no message showed it. With it go
   the `deploy_time` key of the private `_lambda_context` and `_get_deployment_age()`. Messages
@@ -271,8 +273,9 @@ This patch release includes a breaking credential-resolution change.
 
 ### Changed
 
-- **BREAKING**: require Python 3.10 or newer in both the main package and the legacy
-  redirect package. Python 3.9 is no longer supported or included in CI test matrices.
+- **BREAKING**: require Python 3.10 or newer. Python 3.9 is no longer supported or included
+  in CI test matrices. The legacy redirect's source was raised to match, but no redirect
+  release carried it: the published `nui-lambda-shared-utils` 2.0.0 still declares Python 3.9.
 
 ### Fixed
 
